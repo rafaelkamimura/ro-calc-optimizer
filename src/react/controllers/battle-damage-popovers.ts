@@ -5,6 +5,7 @@ import { DamageFormulaCalc, DamageFormulaNode } from '../../app/models/damage-su
 import { buildDpsSteps, buildGraphClusters, DpsSteps, FormulaGraphCluster, isCritWeighted, pickHeroDamage } from '../../app/layout/pages/ro-calculator/battle-hud/battle-hud.logic';
 import { DamageBranch } from './rotation-list';
 import { calcDmgDpsDetailed } from '../../app/utils/calc-dmg-dps';
+import { Translate } from '../../app/i18n';
 
 export interface DamagePopoverEntry {
   name: string;
@@ -22,10 +23,8 @@ export interface DamagePopoverContext {
   hasSelectedChances2?: boolean;
 }
 
-
 export class BattleDamagePopoversComponent extends ViewState {
-  constructor(
-) { super();}
+  constructor(private readonly text: Translate) { super();}
 
    formulaPanel = new UiPopoverComponent();
    noCriPanel = new UiPopoverComponent();
@@ -54,9 +53,31 @@ export class BattleDamagePopoversComponent extends ViewState {
     if (!graph) return null;
     const cached = this.graphClusterCache.get(graph);
     if (cached) return cached;
-    const clusters = { min: buildGraphClusters(graph.min), max: buildGraphClusters(graph.max) };
+    const clusters = { min: buildGraphClusters(graph.min, this.text), max: buildGraphClusters(graph.max, this.text) };
     this.graphClusterCache.set(graph, clusters);
     return clusters;
+  }
+
+  /**
+   * Show `panel` anchored on whatever the reader actually clicked, or close it when it is
+   * already open on that same anchor — the click is a toggle.
+   *
+   * The anchor hunt is not defensive clutter: `event.target` can be the text node inside the
+   * figure, and a `Render`-wrapped element arrives as a component handle rather than a DOM
+   * node, so the element the overlay has to measure is whichever of those turns up first.
+   */
+  private toggleAt(panel: UiPopoverComponent, event: Event, target?: EventTarget | null): void {
+    const pathElement = event.composedPath?.().find((node: any) => node?.nodeType === 1);
+    const rawAnchor: any = target || pathElement || event.currentTarget || event.target;
+    const candidate = rawAnchor?.nativeElement ?? rawAnchor;
+    const anchor = candidate?.nodeType === 3 ? candidate.parentElement : candidate;
+    if (panel?.overlayVisible && panel.target === anchor) {
+      panel.hide();
+      return;
+    }
+    panel?.show(event, anchor);
+    if (panel?.container) panel.container.style.visibility = 'hidden';
+    requestAnimationFrame(() => panel?.align());
   }
 
   open(event: Event, branch: DamageBranch, context: DamagePopoverContext, target?: EventTarget | null): void {
@@ -66,10 +87,6 @@ export class BattleDamagePopoversComponent extends ViewState {
     // Render the new formula before the CDK measures the overlay. Without this, a reused
     // panel is first painted at the previous content's coordinates and visibly jumps.
     this.publish();
-    const pathElement = event.composedPath?.().find((node: any) => node?.nodeType === 1);
-    const rawAnchor: any = target || pathElement || event.currentTarget || event.target;
-    const candidate = rawAnchor?.nativeElement ?? rawAnchor;
-    const anchor = candidate?.nodeType === 3 ? candidate.parentElement : candidate;
     const panel = context.entry.isBasic && branch === 'mean'
       ? this.meanPanel
       : context.entry.isBasic
@@ -79,13 +96,7 @@ export class BattleDamagePopoversComponent extends ViewState {
         : branch === 'mean' && context.entry.hasDamageSpread
           ? this.meanPanel
           : this.formulaPanel;
-    if (panel?.overlayVisible && panel.target === anchor) {
-      panel.hide();
-      return;
-    }
-    panel?.show(event, anchor);
-    if (panel?.container) panel.container.style.visibility = 'hidden';
-    requestAnimationFrame(() => panel?.align());
+    this.toggleAt(panel, event, target);
   }
 
   get entry(): DamagePopoverEntry | null { return this.context?.entry ?? null; }
@@ -122,7 +133,7 @@ export class BattleDamagePopoversComponent extends ViewState {
       ? this.dmg?.criMinDamage === this.dmg?.criMaxDamage
       : this.dmg?.basicMinDamage === this.dmg?.basicMaxDamage;
   }
-  get basicTitle(): string { return this.basicBranch === 'critical' ? 'Como o dano crítico é calculado' : 'Como o ataque básico é calculado'; }
+  get basicTitle(): string { return this.text(this.basicBranch === 'critical' ? 'pop.howCri' : 'pop.howBasic'); }
   get damageIsFlat(): boolean {
     const hero = pickHeroDamage(this.dmg, !!this.context?.hasSelectedChances);
     return hero.min === hero.max;
@@ -166,7 +177,7 @@ export class BattleDamagePopoversComponent extends ViewState {
       ? isCritWeighted((this.dmg?.criRateToMonster ?? 0) > 0, this.dmg?.criRateToMonster)
       : isCritWeighted(this.dmg?.skillCanCri, this.dmg?.skillCriRateToMonster);
   }
-  get meanTitle(): string { return this.weightedCrit ? 'Como a média por crítico é calculada' : 'Como o dano médio é calculado'; }
+  get meanTitle(): string { return this.text(this.weightedCrit ? 'pop.howCriMean' : 'pop.howMean'); }
 
   isNodeClickable(node: DamageFormulaNode): boolean { return !!node.detail || !!node.calc || !!node.keys?.length; }
   openFormulaNode(node: DamageFormulaNode, compare = false): void {

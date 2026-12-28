@@ -24,8 +24,9 @@ import { Biolo } from './Biolo';
  *
  * Neither file carries the six traits: a Cientista is a 4th class, so they exist and the
  * dialog collected them by hand. That makes the card's values a person's typing, and the
- * tests below check them against the packets and the window rather than trusting them —
- * one card turns out consistent and the other is wrong by 6 POD.
+ * tests below check them against the packets and the window rather than trusting them.
+ * Both turn out consistent. Until 28/12/2026 the "Alquimiro" card read as wrong by 6 POD:
+ * the importer was dropping its shadow enchants, two POD +3 among them.
  *
  * The first pass over these files missed two things, both readable straight off the status
  * window: it never diffed `coupleStatus` (which is what §2d of the review skill is for), and
@@ -192,9 +193,9 @@ describe('Cientista — Pyroclastic: 100 + 10 x nível da habilidade + nível do
     expect([cast.t, cast.lv]).toEqual([21400, 10]);
     expect(100 + 10 * cast.lv + hom.level).toBe(PYRO_ALQUIMIRO);
 
-    const build = { mob: NEUTRO, traits: { pow: 106, con: 20 }, actives: { 'Cart Boost': 0, Tempering: 10 }, extra: [{ dex: 10 }] };
+    const build = { mob: NEUTRO, traits: { pow: 100, con: 20 }, actives: { 'Cart Boost': 0, Tempering: 10 } };
     expect(sim(f.replay, build).janela[42]).toBe(1005);
-    expect(sim(f.replay, { ...build, extra: [...build.extra, { atk: PYRO_ALQUIMIRO }] }).janela[42]).toBe(1436);
+    expect(sim(f.replay, { ...build, extra: [{ atk: PYRO_ALQUIMIRO }] }).janela[42]).toBe(1436);
   });
 
   it('o picker segue a fórmula até o nível 250', () => {
@@ -329,37 +330,33 @@ describe('Cientista — "Musty LTDA", os dois tamanhos (cVfBmHUQzf)', () => {
 describe('Cientista — "Alquimiro" (uoyYvxyRYP)', () => {
   const f = load('bio-pyroclastic.rrf');
   /**
-   * The build the window supports, and not the one the card typed. The card says POD 100 /
-   * CON 20; the window says otherwise on three fields at once (next test). Propulsão do
+   * The card's own POD 100 / CON 20, which the window confirms (next test). Propulsão do
    * Carrinho is **off**: EFST 461 never appears on the recorder, and the two Cientista files
    * differ exactly there.
    */
-  const BUILD = { mob: NEUTRO, traits: { pow: 106, con: 20 }, actives: { 'Cart Boost': 0, Tempering: 10 }, extra: [{ dex: 10 }, { atk: PYRO_ALQUIMIRO }] };
+  const BUILD = { mob: NEUTRO, traits: { pow: 100, con: 20 }, actives: { 'Cart Boost': 0, Tempering: 10 }, extra: [{ atk: PYRO_ALQUIMIRO }] };
 
   it('não tem Propulsão do Carrinho ligada', () => {
     expect(f.efst(EFST_GN_CARTBOOST)).toEqual([]);
   });
 
   /**
-   * **The card is wrong, and the window says by how much.** `coupleStatus` carries the DEX
-   * split: base 130, `plus` 60, against the 50 the job table and the equipment add up to —
-   * the first pass never diffed it and blamed CON for the Precisão instead. Ten DEX is
-   * exactly the gap on three independent fields: Precisão +10, ATQM +2 and DEFM +2 (both
-   * DES ÷ 5). Where it comes from is not in the file: no equipped item, random option or
-   * status icon carries "DES +10", so it rides as an `extra` here, named as such.
+   * **The window closes on the card's numbers, through the shadow enchants.** The Manopla and
+   * the Escudo Sombrio Magistral carry POD +3 and DES +5 each. The importer used to drop all
+   * four, and this test then asked for "DES +10" from nowhere and for POD 106 against the
+   * card's 100: that is exactly their sum. `coupleStatus` has the DEX split, base 130 and
+   * `plus` 60, 10 of it theirs.
    *
-   * With DEX settled, ATQ (845) and P.ATQ (94) both ask for POD 106: status ATQ pays 5 per
-   * POD and P.ATQ pays one per three, and 106 is the only value that satisfies both at CON
-   * 20. The card's 100 leaves ATQ 30 short and P.ATQ 2 short. Every field the client sent
-   * then matches to the unit; HP máx. is 7 high, same rounding as the Musty file.
+   * Status ATQ pays 5 per POD and P.ATQ one per three, and POD 100 is the only value that
+   * satisfies both at CON 20. Every field the client sent matches to the unit; HP máx. is 7
+   * high, same rounding as the Musty file.
    */
-  it('a janela pede DES +10 e POD 106, não o POD 100 / CON 20 do card', () => {
+  it('a janela confirma o POD 100 / CON 20 do card, com os encantos sombrios', () => {
     expect(f.couple(17).map((c) => [c.base, c.plus])).toEqual([[130, 260], [130, 60]]); // 260 is the Instinto proc
     expect(f.couple(15)).toEqual([{ t: 27413, base: 85, plus: 44 }]);
-
-    const doCard = sim(f.replay, { ...BUILD, traits: { pow: 100, con: 20 }, extra: [{ atk: PYRO_ALQUIMIRO }] });
-    expect(doCard.status.dex).toBe(130 + 50);
-    expect([doCard.janela[41], doCard.janela[49], doCard.janela[225]]).toEqual([813, 666, 92]); // 845, 676, 94 recorded
+    const { model } = replayToModel(f.replay, items);
+    expect([model.shadowWeaponEnchant2, model.shadowWeaponEnchant3, model.shadowShieldEnchant2, model.shadowShieldEnchant3]
+      .map((id) => items[id].name)).toEqual(['POW+3', 'DEX+5', 'POW+3', 'DEX+5']);
 
     const s = sim(f.replay, BUILD);
     expect(s.status.dex).toBe(130 + 60);
@@ -371,9 +368,9 @@ describe('Cientista — "Alquimiro" (uoyYvxyRYP)', () => {
     }
     expect(f.param(6)).toEqual([138047]);
     expect(s.janela[6]).toBe(138054);
-    // 106 is pinned from both sides: 105 loses the ATQ, 107 overshoots P.ATQ.
-    expect(sim(f.replay, { ...BUILD, traits: { pow: 105, con: 20 } }).janela[41]).toBe(840);
-    expect(sim(f.replay, { ...BUILD, traits: { pow: 107, con: 20 } }).janela[225]).toBe(95);
+    // 100 is pinned from both sides: 99 loses the ATQ, 101 overshoots P.ATQ.
+    expect(sim(f.replay, { ...BUILD, traits: { pow: 99, con: 20 } }).janela[41]).toBe(840);
+    expect(sim(f.replay, { ...BUILD, traits: { pow: 101, con: 20 } }).janela[225]).toBe(95);
   });
 
   /**

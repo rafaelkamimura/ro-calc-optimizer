@@ -75,7 +75,7 @@ export const ITEM_BONUS_LABELS: Record<string, string> = {
  * vocabulary and appears nowhere in the pt-BR client.
  */
 export const BUFF_BONUS_LABELS: Record<string, string> = {
-  atk: 'ATQ', matk: 'ATQM', atkPercent: 'Dano físico %', matkPercent: 'Dano mágico %',
+  atk: 'ATQ', matk: 'ATQM', weaponAtk: 'ATQ da arma', atkPercent: 'Dano físico %', matkPercent: 'Dano mágico %',
   melee: 'Dano corpo a corpo', range: 'Dano à distância',
   m_my_element_all: 'Dano mágico (todas as propriedades)',
   ...Object.fromEntries(([
@@ -87,12 +87,14 @@ export const BUFF_BONUS_LABELS: Record<string, string> = {
   pAtk: 'P.ATQ', sMatk: 'S.ATQM', cRate: 'T.CRIT',
   hit: 'Precisão', cri: 'Crítico', criDmg: 'Dano crítico', perfectHit: 'Precisão perfeita',
   perfectDodge: 'Esquiva Perfeita', flatDmg: 'Dano fixo',
-  aspd: 'Vel.Atq', aspdPercent: 'Vel.Atq %', skillAspd: 'Vel.Atq (hab.)',
+  aspd: 'Vel.Atq', aspdPercent: 'Vel.Atq %', skillAspd: 'Vel.Atq (hab.)', aspdFixed: 'Vel.Atq fixa',
   vct: 'Conj. Variável', vctBySkill: 'Conj. Variável (hab.)', acd: 'Pós-conjuração', fctPercent: 'Conj. Fixa %',
   str: 'FOR', agi: 'AGI', vit: 'VIT', int: 'INT', dex: 'DES', luk: 'SOR',
+  // Concentrar grants its DES/AGI as a percentage of the stat, not as flat points.
+  agiBoost: 'AGI %', dexBoost: 'DES %',
   pow: 'POD', sta: 'STA', wis: 'SAB', spl: 'FEI', con: 'CON', crt: 'CRV',
   def: 'DEF', defPercent: 'DEF %', mdef: 'DEFM', mdefPercent: 'DEFM %',
-  softMdefPercent: 'DEFM Leve %', res: 'TEN', allStatus: 'Todos os atributos',
+  softDefPercent: 'DEF Leve %', softMdefPercent: 'DEFM Leve %', res: 'TEN', allStatus: 'Todos os atributos',
   p_pene_race_all: 'Penetração Física (Raça)', m_pene_race_all: 'Penetração Mágica (Raça)',
   pene_res: 'Penetrar TEN', pene_mres: 'Penetrar TENM',
   monster_res: 'TEN do alvo', monster_mres: 'TENM do alvo', oratio: 'Reduz Res. Sagrado do alvo',
@@ -120,7 +122,7 @@ export const BUFF_BONUS_LABELS: Record<string, string> = {
   statusResist: 'Tolerância a efeitos negativos %', wugSkillRatio: 'ATQ das habilidades de Worg %',
   gravitation: 'Dano físico e mágico recebido',
   comet: 'Dano Cometa', raid: 'Dano físico recebido', darkClaw: 'Garra Sombria',
-  shadowScar: 'Profanação',
+  shadowScar: 'Profanação', lexAeterna: 'Lex Aeterna',
   sporeExplosion: 'Dano recebido', quake: 'Dano físico recebido', oleumSanctum: 'Oleum Sanctum',
   mysticAmp: 'Ampl. Mística', magnumBreakPsedoBonus: 'Impacto Explosivo', magnumBreakClearEDP: 'Limpar EDP',
   ignore_size_penalty: 'Ignora penalidade de tamanho', m_my_element_water: 'Dano Mágico (Água)',

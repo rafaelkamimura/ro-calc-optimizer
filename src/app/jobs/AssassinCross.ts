@@ -2,7 +2,12 @@ import { ClassName } from './_class-name';
 import { ActiveSkillModel, AtkSkillFormulaInput, AtkSkillModel, PassiveSkillModel } from './_character-base.abstract';
 import { Thief } from './Thief';
 import { SONIC_ACCELERATION, SONIC_BLOW, SONIC_BLOW_BUFFS } from '../skills/sonic-blow';
+import { RighthandMasteryAsFn } from '../constants/share-passive-skills';
 import type { InfoForClass } from '../models/info-for-class.model';
+
+/** Every level of a skill, for the level picker in the UI. */
+const levelList = (name: string, maxLv = 10) =>
+  Array.from({ length: maxLv }, (_, i) => ({ label: `${name} Nv${i + 1}`, value: `${name}==${i + 1}` }));
 
 const jobBonusTable: Record<number, [number, number, number, number, number, number]> = {
   // https://irowiki.org/wiki/Assassin_Cross#Job_Bonuses: first AGI is job 3.
@@ -100,6 +105,30 @@ export class AssassinCross extends Thief {
         const bonusStr = status.totalStr * 5;
 
         return (bonusStr + skillLevel * 120 + 200) * (baseLevel / 100);
+      },
+    },
+    {
+      // Declared here, not on the Guillotine Cross, because the client puts the skill in
+      // the Assassin Cross tree — living on the 3rd job left the Algoz able to learn it
+      // and never to attack with it. Sources in AssassinCross.soul-destroyer.spec.ts.
+      label: 'Soul Destroyer',
+      name: 'Soul Destroyer',
+      value: 'Soul Destroyer==10',
+      values: ['[Improved 1st] Soul Destroyer==10', '[Improved 2nd] Soul Destroyer==10'],
+      levelList: levelList('Soul Destroyer'),
+      acd: 1,
+      fct: 0.25,
+      vct: 0.25,
+      cd: 0.25,
+      canCri: true,
+      baseCriPercentage: 0.5,
+      criDmgPercentage: 0.5,
+      formula: (input: AtkSkillFormulaInput): number => {
+        const { skillLevel, model, status } = input;
+        const baseLevel = model.level;
+        const { totalStr, totalInt } = status;
+
+        return (skillLevel * 150 + totalStr + totalInt) * (baseLevel / 100);
       },
     },
   ];
@@ -206,16 +235,6 @@ export class AssassinCross extends Thief {
     });
   }
 
-  override get minMaxLevelCap() {
-    return this.className === ClassName.AssassinCross
-      ? { minMaxLevel: [1, 99] as [number, number], maxJob: 70 }
-      : super.minMaxLevelCap;
-  }
-
-  override get maxBaseStat() { return this.className === ClassName.AssassinCross ? 99 : super.maxBaseStat; }
-  override get maxAspd() { return this.className === ClassName.AssassinCross ? 190 : super.maxAspd; }
-  override get excludedJobLevels() { return this.className === ClassName.AssassinCross ? [] : super.excludedJobLevels; }
-
   // Append controls after the final job's existing catalog, keeping every legacy
   // Sicário/Executor positional index intact. Algoz has no pre-existing saves.
   override get activeSkills() {
@@ -224,12 +243,24 @@ export class AssassinCross extends Thief {
       ? skills.filter(skill => skill.name !== 'Venom Impression') : skills), ...SONIC_BLOW_BUFFS];
   }
 
-  override get passiveSkills() { return [...super.passiveSkills, SONIC_ACCELERATION]; }
+  /**
+   * Perícia com Mão Direita is appended here, next to its left-hand twin further up the
+   * list, because a character holding two weapons attacks at a *reduced* rate with both
+   * until the pair is learned — and only this half was ever offered, which left the main
+   * hand with no way back to full strength. Appended rather than listed beside the left
+   * hand for the positional-save reason spelled out in Kagerou.passiveSkills.
+   */
+  override get passiveSkills() { return [...super.passiveSkills, SONIC_ACCELERATION, RighthandMasteryAsFn()]; }
   override get atkSkills() { return [...super.atkSkills, SONIC_BLOW]; }
 
   override matchesSavedSkillCount(kind: 'active' | 'passive', count: number | undefined): boolean {
     const current = (kind === 'active' ? this.activeSkills : this.passiveSkills).length;
-    return count === current || (this.className !== ClassName.AssassinCross && count === current - (kind === 'active' ? 2 : 1));
+    if (count === current) return true;
+    // Both appended passives are at the end, so a saved array one or two short still
+    // lines up for every index it does cover: Perícia com Mão Direita arrived last, and
+    // Aceleração Sônica (subclasses only) before it.
+    if (kind === 'passive') return count === current - 1 || (this.className !== ClassName.AssassinCross && count === current - 2);
+    return this.className !== ClassName.AssassinCross && count === current - 2;
   }
 
   override getMasteryAtk(info: InfoForClass): number {

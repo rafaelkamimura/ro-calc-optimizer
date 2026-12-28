@@ -24,16 +24,32 @@ const FIELDS = ['fct', 'vct', 'acd', 'cd'] as const;
 type Field = (typeof FIELDS)[number];
 
 /**
- * Skills the calculator deliberately models with delays other than the client's, and
- * why. Nothing else may diverge — add an entry here only with a reason that survives
- * being read out loud, never to silence a failure.
+ * Skills the calculator deliberately models with delays other than the client's: the
+ * exempt `fields`, the `value` each of them is modelled at, and why. Nothing else may
+ * diverge — add an entry here only with a reason that survives being read out loud, never
+ * to silence a failure.
+ *
+ * Keyed by the picker row's own `value` base, not by `name`. A skill offered as more than
+ * one row shares one `name`, so a name-keyed entry would exempt the plain row along with
+ * the variant that earned the exemption — exactly the wrong half, since the plain row is
+ * the one the client's window describes. `core/rotation.ts` settled on `value` as the row
+ * identity for the same reason.
  */
-const EXCEPTIONS: Record<string, { fields: Field[]; why: string; }> = {
+const EXCEPTIONS: Record<string, { fields: Field[]; value: number; why: string; }> = {
   // The client's 30/60/90/120/150s curve is the cooldown of *summoning* the servants.
   // This entry is one servant's hit, which the summon then fires off on its own, so the
   // summon cooldown is not the rate at which this damage lands.
-  'Servant Weapon': { fields: ['cd'], why: 'client cd is the summon cooldown, not the per-hit rate modelled here' },
+  'Servant Weapon': { fields: ['cd'], value: 0, why: 'client cd is the summon cooldown, not the per-hit rate modelled here' },
+  // The two Sura rows that close the Punho > Ruína chain are cast through instantly, and
+  // the client's single row per skill id prints the standalone cast instead — see
+  // src/app/jobs/Sura.combo-instant-cast.spec.ts. Only the cast is dropped: pós-conjuração
+  // and recarga are checked against the client's row like everything else.
+  'Tiger Cannon Combo': { fields: ['vct'], value: 0, why: 'combo após Ruína is instant; the client row is the standalone cast' },
+  'Hell Gate (Combo)': { fields: ['vct'], value: 0, why: 'combo após Ruína is instant; the client row is the standalone cast' },
 };
+
+/** The picker row's identity in `EXCEPTIONS`: its `value` without the `==level`. */
+const exceptionKey = (skill: AtkSkillModel): string => String(skill.value).split('==')[0];
 
 /**
  * Skills the client ships with no delay row at all (`delay: null` in the feed), plus
@@ -41,12 +57,32 @@ const EXCEPTIONS: Record<string, { fields: Field[]; why: string; }> = {
  * one has to be looked at rather than quietly skipped.
  */
 const NO_CLIENT_ROW = new Set([
+  51, // Esconderijo (Hiding): entrada de rotação sem dano, e o cliente não traz a linha
   214, // Ataque Surpresa (Sightless Mind)
   2239, // Bomba Relógio (Bomb Cluster): no client delay row
   2243, // Investida de Worg (Wug Strike)
   2308, // Toque do Oblívio (Banishing Point)
   2593, // Chute Solar (Blaze Kick)
-  6001, // Dragonic Breath — a preview skill LATAM has not received, so the client has no row
+  // Arremessar Amuleto (Release Ninja Spell): the feed carries the skill with `delay: null`,
+  // and rAthena's skill_db gives it no cast, no after-cast and no cooldown either.
+  3019,
+  // The five Taekwon kicks: not cast at all, they fire off an ordinary attack once their
+  // stance procs, so the client ships no Conjuração/Espera row for any of them.
+  413, // Chute do Tornado (Tornado Kick)
+  415, // Patada Voadora (Heel Drop)
+  417, // Rasteira (Roundhouse)
+  419, // Contrachute (Counter Kick)
+  421, // Chute Aéreo (Flying Kick)
+  // The Mestre Taekwon's three heat fields: toggled, not cast — the client's table prints
+  // only their duration.
+  428, // Calor Solar (Solar Heat)
+  429, // Calor Lunar (Lunar Heat)
+  430, // Calor Estelar (Stellar Heat)
+  // Three pre-rebirth skills the feed simply does not carry a row for. Their job files
+  // model all four fields as 0, so nothing but Vel. de Atq. paces them.
+  42, // Mammonita (Mammonite)
+  371, // Punho do Tigre (Tiger Fist)
+  372, // Golpe Combinado (Chain Crush Combo)
 ]);
 
 const at = (value: number | number[], level: number): number => (Array.isArray(value) ? value[level - 1] : value);
@@ -68,11 +104,11 @@ const selectableLevels = (skill: AtkSkillModel): number[] => {
  * "Queda" and "Explosão" parts) — and each copy carries its own delay numbers. Checking
  * one copy per name would let the others drift.
  */
-const atkSkillLevels = () => {
+const atkSkillLevels = (pick: (instance: InstanceType<(typeof CLASS_CTOR_BY_ID)[string]>) => AtkSkillModel[]) => {
   const rows: { classId: string; skill: AtkSkillModel; level: number; }[] = [];
 
   for (const [classId, Ctor] of Object.entries(CLASS_CTOR_BY_ID)) {
-    for (const skill of new Ctor().atkSkills) {
+    for (const skill of pick(new Ctor())) {
       for (const level of selectableLevels(skill)) rows.push({ classId, skill, level });
     }
   }
@@ -80,7 +116,18 @@ const atkSkillLevels = () => {
   return rows;
 };
 
-const ROWS = atkSkillLevels();
+const ROWS = atkSkillLevels((instance) => instance.atkSkills);
+
+/**
+ * The same rows after `getAtkSkills`, which is what the calculator actually offers: the
+ * rebalance resolver rewrites all four delay fields from its reference table, so a job
+ * file's deliberate divergence only survives if the skill's patch restates it. Servant
+ * Weapon's did not, and the rotation ended up waiting on the 150s summon cooldown.
+ *
+ * Only the LATAM baseline: `rebalance-2026-02` is the February 2026 kRO bundle, which
+ * this client does not run, so its retuned delays are supposed to differ from the window.
+ */
+const RESOLVED_ROWS = atkSkillLevels((instance) => instance.getAtkSkills('current'));
 
 describe('atk skill cast/delay values', () => {
   it('covers every attack skill the calculator offers', () => {
@@ -108,21 +155,38 @@ describe('atk skill cast/delay values', () => {
   });
 
   it('matches the client conjuração/espera table', () => {
+    expect(mismatches(ROWS)).toEqual([]);
+  });
+
+  it('still matches it after the rebalance resolver rewrites the delays', () => {
+    expect(mismatches(RESOLVED_ROWS)).toEqual([]);
+  });
+
+  /**
+   * An exempt field has to stay on the value the job file chose — the exception says the
+   * client's number is the wrong one to model, so falling back to it is not "no opinion".
+   */
+  /**
+   * An exempt field has to stay on the value the exception declares, and that value has to
+   * be a divergence — the exception says the client's number is the wrong one to model, so
+   * landing back on it is not "no opinion".
+   */
+  it('models the exempt fields at the declared value, away from the client row', () => {
     const wrong: string[] = [];
 
-    for (const { classId, skill, level } of ROWS) {
-      const id = SKILL_ID_BY_NAME[skill.name];
-      const row = TABLE[id];
-      if (!row || level > row.maxLevel) continue;
+    for (const [key, { fields, value }] of Object.entries(EXCEPTIONS)) {
+      const rows = RESOLVED_ROWS.filter((row) => exceptionKey(row.skill) === key);
+      expect(rows.length, `${key} is exempt but the calculator offers no such row`).toBeGreaterThan(0);
 
-      const exempt = EXCEPTIONS[skill.name]?.fields ?? [];
-      for (const field of FIELDS) {
-        if (exempt.includes(field)) continue;
+      for (const { skill, level } of rows) {
+        const row = TABLE[SKILL_ID_BY_NAME[skill.name]];
+        if (!row || level > row.maxLevel) continue;
 
-        const ours = resolve(skill[field], level);
-        const client = at(row[field], level) / 1000;
-        if (Math.abs(ours - client) > 1e-9) {
-          wrong.push(`[${classId}] ${skill.name} (id ${id}) Lv${level} ${field}: ${ours} should be ${client}`);
+        for (const field of fields) {
+          const ours = resolve(skill[field], level);
+          const client = at(row[field], level) / 1000;
+          if (ours !== value) wrong.push(`${key} Lv${level} ${field}: ${ours} should be the declared ${value}`);
+          if (Math.abs(client - value) <= 1e-9) wrong.push(`${key} Lv${level} ${field}: the client also says ${client}, so the exception is pointless`);
         }
       }
     }
@@ -130,3 +194,27 @@ describe('atk skill cast/delay values', () => {
     expect(wrong).toEqual([]);
   });
 });
+
+/** Every (skill, level, field) whose value is not the client's, exemptions aside. */
+function mismatches(rows: { classId: string; skill: AtkSkillModel; level: number; }[]): string[] {
+  const wrong: string[] = [];
+
+  for (const { classId, skill, level } of rows) {
+    const id = SKILL_ID_BY_NAME[skill.name];
+    const row = TABLE[id];
+    if (!row || level > row.maxLevel) continue;
+
+    const exempt = EXCEPTIONS[exceptionKey(skill)]?.fields ?? [];
+    for (const field of FIELDS) {
+      if (exempt.includes(field)) continue;
+
+      const ours = resolve(skill[field], level);
+      const client = at(row[field], level) / 1000;
+      if (Math.abs(ours - client) > 1e-9) {
+        wrong.push(`[${classId}] ${skill.name} (id ${id}) Lv${level} ${field}: ${ours} should be ${client}`);
+      }
+    }
+  }
+
+  return wrong;
+}

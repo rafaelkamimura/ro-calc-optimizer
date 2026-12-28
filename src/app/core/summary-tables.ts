@@ -84,11 +84,9 @@ const ATK_TYPE_PT: Record<string, string> = { Melee: 'Corpo a corpo', Range: 'À
  *  `getElementResistReduction`): Oratio → Sagrado; Infecção (Maldição de Jormungand) and
  *  Intoxicação (Poço Venenoso) → Veneno (they stack); Assombração (Necromancia) → Sombrio
  *  (100 normally, 20 on bosses); Geladinho (Jack Frost Nova) → Água;
- *  Pólen (Florescer) → Fogo; Empalamento (Pilares de Pedra) → Terra; a target standing in an
- *  Insígnia takes +50 from the element it is weak to (Fogo → Água, Água → Vento,
- *  Vento → Terra, Terra → Fogo).
- *  The Sage fields sit here too although they are the attacker's status, not the target's:
- *  rAthena adds Vulcão / Dilúvio / Furacão to the very same `ratio` (Fogo / Água / Vento).
+ *  Pólen (Florescer) → Fogo; Empalamento (Pilares de Pedra) → Terra. The Insígnia under the
+ *  target is not one of them (see INSIGNIA_ON_TARGET_KEY_BY_ELE), and neither is a Sage field
+ *  (see FIELD_KEY_BY_ELE).
  *  They affect both physical and magical attacks of that element (so NOT a magic-only
  *  "Elem. Mágico" bonus) — hence their own "R.R. Elem." column. Keyed by lowercase element;
  *  each element lists every bonus key that feeds the column. */
@@ -96,10 +94,27 @@ export const RESIST_REDUCTION_KEYS_BY_ELE: Record<string, string[]> = {
   holy: ['oratio'],
   dark: ['soulCurse'],
   poison: ['infection', 'intoxication', 'venomImpression'],
-  water: ['bitterCold', 'fireInsigniaOnTarget', 'deluge'],
-  fire: ['pollen', 'earthInsigniaOnTarget', 'volcano'],
-  earth: ['impalement', 'windInsigniaOnTarget'],
-  wind: ['waterInsigniaOnTarget', 'violentGale'],
+  water: ['bitterCold'],
+  fire: ['pollen'],
+  earth: ['impalement'],
+};
+
+/** The Insígnia that raises the damage of each element on the target standing in it: the one of
+ *  the element this one beats (Fogo → Água, Água → Vento, Vento → Terra, Terra → Fogo). A factor
+ *  of its own (×1,5), outside the elemental sum above. */
+export const INSIGNIA_ON_TARGET_KEY_BY_ELE: Record<string, string> = {
+  water: 'fireInsigniaOnTarget',
+  fire: 'earthInsigniaOnTarget',
+  earth: 'windInsigniaOnTarget',
+  wind: 'waterInsigniaOnTarget',
+};
+
+/** The Sage field (Terreno Mágico) that raises the damage of each element for whoever stands in
+ *  it. It multiplies the elemental sum above instead of joining it (see getPropertyMultiplier). */
+export const FIELD_KEY_BY_ELE: Record<string, string> = {
+  fire: 'volcano',
+  water: 'deluge',
+  wind: 'violentGale',
 };
 
 /** Every key in RESIST_REDUCTION_KEYS_BY_ELE, for the breakdown of the elemental stage. */

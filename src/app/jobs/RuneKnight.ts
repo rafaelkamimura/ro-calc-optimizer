@@ -356,6 +356,17 @@ export class RuneKnight extends LordKnight {
         { label: 'Não', value: 0, isUse: false },
       ],
     },
+    {
+      name: 'Hagalas Runestone',
+      label: 'Rune: Hagalas',
+      inputType: 'selectButton',
+      // No static bonus: Escamas Rochosas scales with the build's own job level and
+      // Perícia em Runas, so the DEF/DEFM it grants is solved in setAdditionalBonus.
+      dropdown: [
+        { label: 'Sim', value: 1, isUse: true },
+        { label: 'Não', value: 0, isUse: false },
+      ],
+    },
   ];
 
   protected readonly passiveSkillList3rd: PassiveSkillModel[] = [
@@ -553,6 +564,18 @@ export class RuneKnight extends LordKnight {
       totalBonus.aspd = (totalBonus.aspd || 0) + asirRuneAspd;
     }
 
+    if (this.isSkillActive('Hagalas Runestone')) {
+      // Escamas Rochosas: DEF and DEFM += floor(job level × Perícia em Runas ÷ 4). The rune's
+      // own description names both inputs ("de acordo com o nível de [Perícia em Runas] e o
+      // nível de classe do usuário") without the divisor; browiki and irowiki both give it as
+      // ÷ 4. Floored, as the server int-casts. Unlike Aura de Combate above, here Rune Mastery
+      // really is a multiplier — with it unlearned the rune grants nothing, as in game.
+      const stonehardSkinDef = Math.floor(((params.model.jobLevel || 0) * this.learnLv('Rune Mastery')) / 4);
+      totalBonus.def = (totalBonus.def || 0) + stonehardSkinDef;
+      totalBonus.mdef = (totalBonus.mdef || 0) + stonehardSkinDef;
+      this.attributeDisplayBonus(params, 'Hagalas Runestone', { def: stonehardSkinDef, mdef: stonehardSkinDef });
+    }
+
     const wType = weapon.data?.typeName;
     if (this.isSkillActive('Two hand Quicken') && wType === 'twohandSword') {
       totalBonus.skillAspd = (totalBonus.skillAspd || 0) + 7;
@@ -567,17 +590,6 @@ export class RuneKnight extends LordKnight {
 
       if (wType === 'spear' || wType === 'twohandSpear') {
         totalBonus['ignore_size_penalty'] = 100;
-      }
-    }
-
-    if (!wType) return totalBonus;
-
-    const bonus = this.getDynimicBonusFromSkill(`${wType}_`);
-    for (const [key, value] of Object.entries(bonus)) {
-      if (totalBonus[key]) {
-        totalBonus[key] += value;
-      } else {
-        totalBonus[key] = value;
       }
     }
 
@@ -627,7 +639,6 @@ export class RuneKnight extends LordKnight {
     skillName: string,
   ) {
     const { baseSkillDamage, propertyMultiplier, totalBonus, reducedHardDef, finalSoftDef, monster } = input;
-    const { cometMultiplier } = input
     const _getRaidMultiplier = (): number => {
       if (!totalBonus['raid']) return 0;
 
@@ -685,7 +696,6 @@ export class RuneKnight extends LordKnight {
     totalDamage = floor(totalDamage * this.getDragonBreathAuraMultiplier());
     totalDamage = floor(totalDamage * propertyMultiplier);
 
-    totalDamage = floor(totalDamage * cometMultiplier);
     totalDamage = floor(totalDamage * getDebuffMultiplier());
 
     return totalDamage;

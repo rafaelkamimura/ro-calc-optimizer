@@ -1,8 +1,8 @@
 import { ElementType } from '../constants/element-type.const';
-import { IntensificationFn } from '../constants/share-active-skills';
+import { ImproveConcentrationFn, IntensificationFn } from '../constants/share-active-skills';
 import { BeastBaneFn, DemonBane, DoubleAttackFn, FaithFn, HiltBindingFn, ImproveDodgeFn, IncreaseSPRecoveryFn, SnatcherFn } from '../constants/share-passive-skills';
 import { InfoForClass } from '../models/info-for-class.model';
-import { floor, genSkillList } from '../utils';
+import { genSkillList } from '../utils';
 import {
   BACK_STAB,
   EARTH_SPIKE,
@@ -15,6 +15,7 @@ import {
   SIGHTRASHER,
   SIGHTLESS_MIND,
   STORM_GUST,
+  TIGER_CANNON,
   WATER_BALL,
 } from '../skills/shared-skills';
 import { ActiveSkillModel, AtkSkillFormulaInput, AtkSkillModel, CharacterBase, PassiveSkillModel } from './_character-base.abstract';
@@ -219,6 +220,10 @@ export class SuperNovice extends CharacterBase {
       vct: 0,
       cd: 0,
       isMelee: true,
+      // Not in the Superaprendiz tree: an item grants it ("Habilita [Ofensiva Fatal] nv.N"), and
+      // that grant is the item script's `enable_skill__2284`, the level it is granted at.
+      verifyItemFn: ({ totalBonus, skillLevel }) =>
+        (totalBonus?.['enable_skill__2284'] ?? 0) >= skillLevel ? '' : `Equipamento que habilite [Ofensiva Fatal] nv.${skillLevel}`,
       levelList: [
         { label: 'Fatal Manace Nv7', value: 'Fatal Manace==7' },
         { label: 'Fatal Manace Nv10', value: 'Fatal Manace==10' },
@@ -241,6 +246,10 @@ export class SuperNovice extends CharacterBase {
       acd: 1,
       totalHit: ({ skillLevel: lv }) => 2 + lv,
       isMatk: true,
+      // Not in the Superaprendiz tree: an item grants it ("Habilita [Onda Psíquica] nv.N"), and
+      // that grant is the item script's `enable_skill__2449`, the level it is granted at.
+      verifyItemFn: ({ totalBonus, skillLevel }) =>
+        (totalBonus?.['enable_skill__2449'] ?? 0) >= skillLevel ? '' : `Equipamento que habilite [Onda Psíquica] nv.${skillLevel}`,
       levelList: [
         { label: 'Psychic Wave Nv1', value: 'Psychic Wave==1' },
         { label: 'Psychic Wave Nv2', value: 'Psychic Wave==2' },
@@ -315,34 +324,7 @@ export class SuperNovice extends CharacterBase {
         return skillLevel * 450 * (baseLevel / 100);
       },
     },
-    {
-      name: 'Tiger Cannon',
-      label: 'Tiger Cannon Lv10',
-      value: 'Tiger Cannon==10',
-      fct: 0,
-      vct: 2,
-      acd: 1,
-      cd: 3,
-      isMelee: true,
-      formula: (input: AtkSkillFormulaInput): number => {
-        const { model, skillLevel, maxHp, maxSp, monster } = input;
-        if (monster.isElement(ElementType.Ghost)) return 0;
-
-        const baseLevel = model.level;
-        const baseDamage = (maxHp * (10 + skillLevel * 2) * 0.01 + maxSp * (5 + skillLevel) * 0.01) / 4;
-
-        return floor(baseDamage * (baseLevel / 100));
-      },
-      finalDmgFormula: ({ damage, skillLevel, monster, model }): number => {
-        if (!model.propertyAtk || model.propertyAtk === ElementType.Neutral) {
-          if (monster.isElement(ElementType.Ghost)) return 0;
-        }
-
-        const bonusDamge = skillLevel * 240 + monster.level * 40;
-
-        return damage + bonusDamge;
-      },
-    },
+    TIGER_CANNON,
     // Impacto Espiritual — same skill the Magus line gets (see Warlock's copy); the Super
     // Novice learns it too, so it belongs in the battle summary here as well.
     {
@@ -378,25 +360,10 @@ export class SuperNovice extends CharacterBase {
     // Telecinesia — boosts Ghost-element damage, so it only does anything alongside
     // Impacto Espiritual above; the two were added together.
     IntensificationFn(),
-    {
-      name: 'Improve Concentration',
-      label: 'Improve Con',
-      inputType: 'dropdown',
-      isEquipAtk: true,
-      dropdown: [
-        { label: '-', value: 0, isUse: false },
-        { label: 'Nv 1', value: 1, isUse: true, bonus: { agiBoost: 3, dexBoost: 3 } },
-        { label: 'Nv 2', value: 2, isUse: true, bonus: { agiBoost: 4, dexBoost: 4 } },
-        { label: 'Nv 3', value: 3, isUse: true, bonus: { agiBoost: 5, dexBoost: 5 } },
-        { label: 'Nv 4', value: 4, isUse: true, bonus: { agiBoost: 6, dexBoost: 6 } },
-        { label: 'Nv 5', value: 5, isUse: true, bonus: { agiBoost: 7, dexBoost: 7 } },
-        { label: 'Nv 6', value: 6, isUse: true, bonus: { agiBoost: 8, dexBoost: 8 } },
-        { label: 'Nv 7', value: 7, isUse: true, bonus: { agiBoost: 9, dexBoost: 9 } },
-        { label: 'Nv 8', value: 8, isUse: true, bonus: { agiBoost: 10, dexBoost: 10 } },
-        { label: 'Nv 9', value: 9, isUse: true, bonus: { agiBoost: 11, dexBoost: 11 } },
-        { label: 'Nv 10', value: 10, isUse: true, bonus: { agiBoost: 12, dexBoost: 12 } },
-      ],
-    },
+    // The Superaprendiz learns the whole first-class tree, Concentrar included, so it is
+    // one of his own active effects. Same factory as the shared `JobBuffs` row, which the
+    // panel hides for him (`supersededBuffNames`).
+    ImproveConcentrationFn(),
     {
       name: 'Cart Boost',
       label: 'Cart Boost',
@@ -407,15 +374,8 @@ export class SuperNovice extends CharacterBase {
         { label: 'Não', value: 0, isUse: false },
       ],
     },
-    {
-      inputType: 'selectButton',
-      label: 'EDP',
-      name: 'Enchant Deadly Poison',
-      dropdown: [
-        { label: 'Sim', value: 1, isUse: true, bonus: { edp: 1 } },
-        { label: 'Não', value: 0, isUse: false },
-      ],
-    },
+    // Encantar com Veneno Mortal (EDP) is Algoz-only and does not belong here; the evidence
+    // is in `super-novice-skills.spec.ts`, which fails if it comes back.
   ];
 
   protected readonly _passiveSkillList: PassiveSkillModel[] = [

@@ -8,7 +8,7 @@ import { PET_EGG_BY_VIEW } from './pet-egg-map';
 import { randomOptionToScript } from './random-option-map';
 import { resolveAspdPotionFromStatus, resolveBuffsFromStatus } from './replay-buffs';
 import { ReplayTraits, TRAIT_KEYS, readReplayTraits } from './replay-traits';
-import { decodeReplay } from 'rrfparser';
+import { decodePacket, decodeReplay, deriveKeys, InventoryListType, readContainers, readHeader } from 'rrfparser';
 import { InventoryRecord, RandomOption, Replay } from 'rrfparser';
 
 /**
@@ -50,7 +50,8 @@ const EQP = {
  *            replay `cards[]` array. The client stores cards AND socket-enchants
  *            in the same 4-slot array, so position 0 → the card field and the
  *            rest → the enchant fields; the calculator applies each id's script
- *            regardless of which field it lands in.
+ *            regardless of which field it lands in. Shadow gear takes no card and
+ *            has only two enchant fields, for positions 2 and 3 (`shadowCardOffset`).
  */
 type SlotKey =
   | 'weapon' | 'leftWeapon' | 'shield' | 'armor' | 'garment' | 'boot'
@@ -116,6 +117,23 @@ function weaponFields(slots: number, prefix: 'weapon' | 'leftWeapon' = 'weapon')
   const cardCount = Math.min(Math.max(slots, 0), 4);
   return [0, 1, 2, 3].map((p) => (p < cardCount ? `${prefix}Card${p + 1}` : `${prefix}Enchant${p}`));
 }
+
+const SHADOW_SLOTS: ReadonlySet<SlotKey> = new Set<SlotKey>([
+  'shadowWeapon', 'shadowArmor', 'shadowShield', 'shadowBoot', 'shadowEarring', 'shadowPendant',
+]);
+
+/**
+ * Where a shadow piece's two enchants start in its `cards[]`.
+ *
+ * The inventory snapshot keeps them at positions 2 and 3, the ones the fields are named
+ * after, and leaves 0 and 1 empty: 50 of 50 enchants over 15 recordings. Reading from 0
+ * dropped every one of them, without counting it in `skippedCards`. In an equip event
+ * rrfparser drops the zeros (`[0, 0, 312670, 4712]` reads `[312670, 4712]` there), so a
+ * record with nothing at 2 or 3 is read from the start: that is for the specs that fold the
+ * events by hand. A lone enchant there does not say which of the two it is and takes the
+ * first field, which changes no damage.
+ */
+const shadowCardOffset = (cards: number[]): number => (cards[2] || cards[3] ? 2 : 0);
 
 /**
  * Resolve the worn slot(s) for an item's `equipped` bitmask.
@@ -248,6 +266,8 @@ type ItemMap = Record<number, { id: number } & Record<string, any>>;
 
 /**
  * Build a calculator MainModel from a parsed replay + the calculator's item map.
+ * The gear is what `initialInventory` says is worn, i.e. the start of the recording unless
+ * the caller passes `inventoryAt` a later moment (as `importReplayBuffer` does).
  * Sets class, levels, allocated base stats and every equipped piece (refine +
  * cards + socket-enchants + random options). Items absent from the LATAM DB are
  * skipped and reported. The 4th-job traits are set only when the recording
@@ -327,7 +347,8 @@ export function replayToModel(replay: Replay, itemMap: ItemMap): ReplayImportRes
       // Both hands split their sockets into cards-then-enchants by the weapon's real
       // slot count; every other slot has fixed card/enchant fields.
       const fields = key === 'weapon' || key === 'leftWeapon' ? weaponFields(itemMap[rec.itemId]?.['slots'] ?? 0, key) : def.cards;
-      writeCards(model, fields, rec, cardOffset, () => skippedCards++, packed);
+      const offset = SHADOW_SLOTS.has(key) ? shadowCardOffset(rec.cards) : cardOffset;
+      writeCards(model, fields, rec, offset, () => skippedCards++, packed);
       equippedCount++;
     }
     // Random options live on the item, not a card slot — apply them once per
@@ -465,7 +486,112 @@ export function replayToModel(replay: Replay, itemMap: ItemMap): ReplayImportRes
   }
 }
 
-/** Convenience: parse raw replay bytes straight into a calculator model. */
+/**
+ * The moment whose gear stands for the recording: the player's strongest hit.
+ *
+ * The snapshot is only what was worn when the recording started, and the end is no better.
+ * Of the 33 recordings at hand with equipment changes, several start with nothing on and
+ * dress up (`se-moon-states.rrf`), and `hn-magic-lv1.rrf` undresses and lands its last hit
+ * bare. In the 29 where the player lands a hit, the strongest one has a build on.
+ *
+ * The other four are supports. The last skill is then the last time the gear was in use,
+ * which leaves out a swap made on the way out. With neither, the end of the recording.
+ * Damage the player takes from their own skill is not a hit.
+ */
+export function gearMoment(replay: Replay): number {
+  const aid = replay.sessionInfo.aid;
+  let strongest = 0;
+  let time = Infinity;
+  for (const hit of replay.damage ?? []) {
+    if (hit.source !== aid || hit.target === aid || Number(hit.damage) <= strongest) continue;
+    strongest = Number(hit.damage);
+    time = hit.time;
+  }
+  if (strongest) return time;
+
+  for (const use of replay.skillUses ?? []) {
+    if (use.source === aid && (time === Infinity || use.time > time)) time = use.time;
+  }
+  return time;
+}
+
+type Bag = Map<number, InventoryRecord>;
+type BagList = { time: number; bag: Bag };
+
+/** The packets of one item list: begin, stackables, gear (two client builds), end. */
+const ITEM_LIST_PACKETS: ReadonlySet<number> = new Set([0x0b08, 0x0b09, 0x0b0a, 0x0b39, 0x0b0b]);
+
+/**
+ * The whole bag, each time the server sent it again during the recording.
+ *
+ * Changing map server renumbers the slots, and rrfparser keeps naming the equip events by
+ * the numbers of the start: in one recording it reads two accessories as costume stones.
+ * These lists carry the right item under the new number, with what is worn, the refine, the
+ * grade, the cards by position and the options.
+ */
+export function readBagLists(buf: ArrayBuffer): BagList[] {
+  const header = readHeader(buf);
+  const lists: BagList[] = [];
+  let bag: Bag | null = null;
+  for (const container of readContainers(buf, header.containerTableOffset, deriveKeys(header.recordedAt))) {
+    if (container.kind !== 'packetStream') continue;
+    for (const chunk of container.chunks) {
+      if (!ITEM_LIST_PACKETS.has(chunk.packetId)) continue;
+      const packet = decodePacket(chunk.data, chunk.time);
+      if (packet?.type === 'itemListStart') {
+        bag = packet.data.listType === InventoryListType.Inventory ? new Map() : null;
+      } else if (packet?.type === 'itemList' && packet.data.listType === InventoryListType.Inventory) {
+        // Slots are the raw index minus 2, as in the snapshot and in the equip events.
+        for (const { index, ...rec } of packet.data.items) if (bag && !bag.has(index - 2)) bag.set(index - 2, rec);
+      } else if (packet?.type === 'itemListEnd') {
+        if (bag) lists.push({ time: chunk.time, bag });
+        bag = null;
+      }
+    }
+  }
+  return lists;
+}
+
+/**
+ * The inventory as worn at `time`, in a new map: the t=0 snapshot, or the last of `lists`
+ * by then, with every equipment change since folded onto it. Feed it to `replayToModel` as
+ * the `initialInventory`. Without `lists` the slots are those of the start, which is wrong
+ * for a change made after the character moved to another map server.
+ *
+ * The item is read from the bag and not from the event, because rrfparser drops the zeros
+ * of an event's `cards` and with them the positions. The event's own copy is only for a slot
+ * that is not in the bag, or that holds another item by then; it brings no card, grade or
+ * option. An item picked up during the recording comes with id 0 on today's client. It is
+ * kept: the position is taken in game, and the importer reports it as skipped.
+ */
+export function inventoryAt(replay: Replay, time: number, lists: BagList[] = []): Bag {
+  const list = lists.filter((l) => l.time <= time).at(-1);
+  const inventory: Bag = new Map([...(list?.bag ?? replay.initialInventory)].map(([slot, rec]) => [slot, { ...rec }]));
+  for (const change of replay.equipChanges ?? []) {
+    if (change.time > time) break;
+    if (list && change.time <= list.time) continue;
+    const known = inventory.get(change.slot);
+    // After a list the event's id is the one the old numbering had in that slot.
+    const rec: InventoryRecord = known && (list || known.itemId === change.itemId) ? known : {
+      itemId: list ? 0 : change.itemId, qty: 1, equipped: 0, refine: change.refine, grade: change.grade,
+      cards: [0, 1, 2, 3].map((i) => change.cards[i] ?? 0) as InventoryRecord['cards'], options: change.options,
+    };
+    if (!change.equipped) {
+      rec.equipped &= ~change.location;
+    } else {
+      // The server does not always announce that the previous item came off, and it comes off
+      // whole: a shield takes away both halves of a two-handed weapon.
+      for (const worn of inventory.values()) if (worn !== rec && worn.equipped & change.location) worn.equipped = 0;
+      rec.equipped |= change.location;
+    }
+    inventory.set(change.slot, rec);
+  }
+  return inventory;
+}
+
+/** Parse raw replay bytes into a calculator model, with the gear worn at `gearMoment`. */
 export function importReplayBuffer(buf: ArrayBuffer, itemMap: ItemMap): ReplayImportResult {
-  return replayToModel(decodeReplay(buf), itemMap);
+  const replay = decodeReplay(buf);
+  if (!replay.equipChanges.length) return replayToModel(replay, itemMap);
+  return replayToModel({ ...replay, initialInventory: inventoryAt(replay, gearMoment(replay), readBagLists(buf)) }, itemMap);
 }

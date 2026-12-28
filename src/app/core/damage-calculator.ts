@@ -4,19 +4,23 @@ import { elementPtBr, racePtBr } from 'src/app/constants/monster-i18n';
 import { Monster, Weapon } from 'src/app/domain';
 import { AtkSkillFormulaInput, AtkSkillModel, CharacterBase } from 'src/app/jobs/_character-base.abstract';
 import { ClassName } from 'src/app/jobs/_class-name';
-import { BasicDamageSummaryModel, DamageFormulaCalc, DamageFormulaCalcRow, DamageFormulaGraph, DamageFormulaNode, DamageFormulaStep, DamageFormulaTrace, DamageSummaryModel, MiscModel, SkillDamageSummaryModel, SkillType } from 'src/app/models/damage-summary.model';
+import { BasicDamageSummaryModel, DamageFormulaCalc, DamageFormulaCalcRow, DamageFormulaGraph, DamageFormulaNode, DamageFormulaStep, DamageFormulaTrace, DamageSummaryModel, MiscModel, OffHandDamage, SkillDamageComponent, SkillDamageSummaryModel, SkillType } from 'src/app/models/damage-summary.model';
 import { EquipmentSummaryModel } from 'src/app/models/equipment-summary.model';
 import { InfoForClass } from 'src/app/models/info-for-class.model';
 import { MainModel } from 'src/app/models/main.model';
 import { StatusSummary } from 'src/app/models/status-summary.model';
+import type { TextKey } from 'src/app/i18n';
 import { SKILL_ID_BY_NAME, resolveSkillMeta } from 'src/app/skills';
 import { resolveRebalancedSkill } from 'src/app/skills/rebalance-2026';
 import { applyPreviewBuffs } from 'src/app/skills/preview-275';
-import { calcDmgDps, calcSkillAspd, engineHitsPerSec, floor, formatCalcNumber, isSkillCanEDP, round } from 'src/app/utils';
+import { calcDmgDps, calcSkillAspd, engineHitsPerSec, floor, formatCalcNumber, isSkillCanEDP, round, stackRange } from 'src/app/utils';
 import { computeBasicCritRate, computeSkillCritRate, EMPTY_CRIT_RATE } from './crit-rate';
+import { findRotationSkill } from './rotation';
 import { targetReduction } from './target-reduction';
-import { RESIST_REDUCTION_KEYS, RESIST_REDUCTION_KEYS_BY_ELE } from './summary-tables';
+import { FIELD_KEY_BY_ELE, INSIGNIA_ON_TARGET_KEY_BY_ELE, RESIST_REDUCTION_KEYS, RESIST_REDUCTION_KEYS_BY_ELE } from './summary-tables';
 import { DEFAULT_PVP_CONTEXT, DefenderReductionStep, PvpContext, defenderReductionSteps, pvpChannelOf, woeGlobalMultiplier } from './pvp';
+import { AllowLeftWeaponMapper } from 'src/app/constants/allow-left-weapon-mapper';
+import { BasicAttackHand, getHandRates } from './dual-wield';
 
 interface DamageResultModel {
   minDamage: number;
@@ -34,6 +38,77 @@ interface DamageResultModel {
   skillFormulaTraceNoCri?: DamageFormulaTrace;
   skillFormulaGraph?: { min: DamageFormulaGraph; max: DamageFormulaGraph; };
   skillFormulaGraphNoCri?: { min: DamageFormulaGraph; max: DamageFormulaGraph; };
+}
+
+/**
+ * Esconderijo e Infiltrar entram na rotação pelo tempo que ocupam e não batem em nada.
+ * Não adianta descer a cadeia de dano com proporção zero: ela devolveria 1, que é o piso
+ * da DEF suave — o mesmo fantasma que o guarda do `part2` mais abaixo evita. O que o
+ * passo contribui é só o tempo, e esse vem do `calcSkillAspd`.
+ */
+function noDamage(propertyAtk: ElementType, sizePenalty: number): DamageResultModel {
+  return {
+    canCri: false,
+    minDamage: 0,
+    maxDamage: 0,
+    rawMinNoCri: 0,
+    rawMaxNoCri: 0,
+    avgNoCriDamage: 0,
+    avgCriDamage: 0,
+    criDmgToMonster: 0,
+    propertyAtk,
+    propertyMultiplier: 1,
+    sizePenalty,
+  };
+}
+
+/** How many packets of a part land in one use — `damageRepeat`, resolved. */
+function packetCount(repeat: AtkSkillModel['damageRepeat'], input: AtkSkillFormulaInput): number {
+  return (typeof repeat === 'function' ? repeat(input) : repeat) ?? 1;
+}
+
+/**
+ * The graph of damage made of more than one component: one node per component, each
+ * carrying its own complete derivation, closed by the node that adds them up. The
+ * components are `input` nodes rather than a chain because none of them feeds the next —
+ * they are separate packets that only meet in the total.
+ *
+ * `graphs` lines up with `components` by index; a component with no graph of its own still
+ * gets its node and its value, only without the drill-in.
+ */
+function componentGraphs(
+  components: SkillDamageComponent[],
+  graphs: Array<{ min: DamageFormulaGraph; max: DamageFormulaGraph } | undefined>,
+  sumLabelKey: TextKey,
+): { min: DamageFormulaGraph; max: DamageFormulaGraph } {
+  const build = (side: 'min' | 'max'): DamageFormulaGraph => {
+    const nodes: DamageFormulaNode[] = components.map((component, index) => {
+      const graph = graphs[index];
+      const min = component.perHitMin * component.hits;
+      const max = component.perHitMax * component.hits;
+
+      return {
+        id: `component${index}`,
+        labelKey: component.labelKey,
+        label: component.label,
+        value: side === 'min' ? min : max,
+        detail: graph && { graph, hits: component.hits, min, max },
+        inputs: [],
+        kind: 'input',
+      };
+    });
+    nodes.push({
+      id: 'componentSum',
+      labelKey: sumLabelKey,
+      value: nodes.reduce((sum, node) => sum + node.value, 0),
+      inputs: nodes.map((node) => node.id),
+      kind: 'stage',
+    });
+
+    return { nodes };
+  };
+
+  return { min: build('min'), max: build('max') };
 }
 
 function repeatPackets(result: DamageResultModel, count: number): DamageResultModel {
@@ -90,6 +165,20 @@ const RES_MAX_REDUCTION = 0.5;
  * RESM goes through the same expression in rAthena, but no recording has hit a RESM target
  * with Penetrar TENM yet, so the magical side is left fractional until one does.
  */
+/**
+ * The chance a non-crit hit lands, the way rAthena's is_attack_hitting rolls it:
+ * perfect hit is its own roll, taken before the flee check, and only what it misses falls
+ * through to the hit rate — capped to 5..100 *after* any skill modifier has scaled it.
+ * Taking the larger of the two (the old reading) under-counted every build that relies on
+ * both, and a skill modifier applied to the capped rate turned the 5% floor into 9,5%.
+ */
+export function hitChance(hitRate: number, perfectHit: number): number {
+  const rolled = Math.min(100, Math.max(5, hitRate));
+  const perfect = Math.min(100, Math.max(0, perfectHit));
+
+  return perfect + ((100 - perfect) * rolled) / 100;
+}
+
 function remainingResAfterPenetration(res: number, penetrationPercent: number): number {
   return Math.floor(res - (penetrationPercent * res) / 100);
 }
@@ -99,6 +188,10 @@ function resReductionMultiplier(restRes: number): number {
 }
 
 /** Shared DamageFormulaCalc notes — each is used by more than one derivation. */
+/** The damage-taken debuffs with no melee/ranged/magical gate — what the "Debuff no monstro"
+ *  stage of every damage kind is traced back to. */
+const TARGET_DEBUFF_KEYS = ['raid', 'lexAeterna'];
+const ELEMENTAL_STAGE_KEYS = ['vi', 'comet', ...RESIST_REDUCTION_KEYS, ...Object.values(FIELD_KEY_BY_ELE)];
 const MASTERY_NOTE = 'Somado depois de todos os multiplicadores — maestria não é escalada por % de dano.';
 const WEAPON_VARIANCE_NOTE = 'A variação da arma é o que separa o dano mínimo do máximo.';
 
@@ -159,7 +252,6 @@ export class DamageCalculator {
     skillCriRateToMonster: 0,
     skillCriDmgToMonster: 0,
     skillCriDmgPercentage: 1,
-    skillPart2Label: '',
     skillMinDamage2: 0,
     skillMaxDamage2: 0,
     skillBonusFromEquipment: 0,
@@ -315,10 +407,104 @@ export class DamageCalculator {
     const { pAtkOrSMatk } = this.weaponData?.data || { pAtkOrSMatk: 0 };
 
     return {
-      pAtk: floor(totalPow / 3) + floor(totalCon / 5) + this.totalBonus.pAtk + pAtkOrSMatk,
-      sMatk: floor(totalSpl / 3) + floor(totalCon / 5) + this.totalBonus.sMatk + pAtkOrSMatk,
+      pAtk: floor(totalPow / 3) + floor(totalCon / 5) + this.totalBonus.pAtk + pAtkOrSMatk + this.offHandPAtkOrSMatk,
+      sMatk: floor(totalSpl / 3) + floor(totalCon / 5) + this.totalBonus.sMatk + pAtkOrSMatk + this.offHandPAtkOrSMatk,
       cRate: floor(totalCrt / 3) + this.totalBonus.cRate,
     };
+  }
+
+  /**
+   * The off hand's share of P.ATQ and S.ATQM: 2 per refine level, level-5 weapons only,
+   * on the same table the main hand reads. Reported by Kyume on the board card
+   * ("você ganha 100% dos bonus da arma, incluindo ataque e p.atk no caso da arma nível 5").
+   *
+   * The server computes one number and the client only prints it:
+   * `clif_par_change( sd, SP_PATK, sd.battle_status.patk )` (rAthena `clif.cpp`) sends the
+   * very field `battle_calc_weapon_attack` multiplies by, `wd.damage * (100 + sstatus->patk)
+   * / 100` (`battle.cpp`). So a status window that counts the off hand and a damage formula
+   * that ignores it is not a thing the client can do on its own. And it does count it:
+   * `status_calc_pc_`'s `if (wlv == 5) base_status->patk += refine * 2` sits in the
+   * `for (i = 0; i < EQI_MAX; i++)` equipment loop, after the left/right split that only
+   * picks which `weapon_atk` takes the ATK, and the loop's single `continue` is `EQI_AMMO`
+   * (a two-hander is skipped once more by `pc_is_same_equip_index`, which is why this reads
+   * the model's own off-hand slot rather than a second copy of the main hand). Kyume's
+   * 29/11/2026 A/B measures exactly that on LATAM: a Shiranui holding a +6 and a +4 Lâmina
+   * Decadente do Guarda reads P.ATQ 38 / S.ATQM 20, and 30 / 12 the moment the +4 off hand
+   * comes off — 2 per refine, on both stats at once.
+   *
+   * **Why `pre-rebalance` gets nothing.** `sc-shadow-scar-stacks.rrf` (25/08/2026) is the
+   * only dual-wield recording in the corpus with a level-5 off hand, a +11 dagger worth 22
+   * P.ATQ, and its damage says the server was not counting it: with this bonus the 0-stack
+   * floor lands 11,7% *above* the file's opening Cross Impact cast, the smallest of its 18
+   * packets and the one cast before anything had landed on the target. That build is not in
+   * doubt — its hand-typed POD 100 / CRV 59 sum to 159, exactly the trait budget at base 240
+   * — so the two measurements disagree, and they sit on either side of the 28/10/2026
+   * rebalance. The simulator models the game as it is now, where the server itself reports
+   * the off hand; a recording from before that patch keeps what it measured, under the flag
+   * the replay specs already carry for everything recorded up to 09/2026.
+   *
+   * That flag marks where each measurement holds, not a documented change: no patch note
+   * says the rebalance moved this, and any other pre-rebalance difference would look the
+   * same from here. A dual-wield recording with a level-5 off hand made after 28/10/2026
+   * is what would tell the two apart.
+   */
+  private get offHandPAtkOrSMatk(): number {
+    if (this.model?.skillFormulaVersion === 'pre-rebalance') return 0;
+
+    return this.leftWeaponData?.data?.pAtkOrSMatk ?? 0;
+  }
+
+  /**
+   * True when the character is swinging a weapon in each hand.
+   *
+   * Katars are excluded the way renewal rAthena excludes them — `is_attack_left_handed(...)
+   * && sd->status.weapon != W_KATAR` — and they are two-handed anyway, so the off hand
+   * cannot be filled; the guard is here so the katar's own double-attack branch stays the
+   * only thing that reads it. The class list is `AllowLeftWeaponMapper`, which is already
+   * what decides whether the off-hand slot is offered at all.
+   */
+  private isDualWielding(): boolean {
+    if (!AllowLeftWeaponMapper[this._class.className]) return false;
+    if (this.weaponData?.data?.typeName === 'katar') return false;
+
+    return !!this.leftWeaponData?.data?.typeName;
+  }
+
+  /**
+   * The two hands of a dual-wield normal attack, or nothing at all when single wielding —
+   * single wielding never enters rAthena's hand branch, so it takes no rate, not even a
+   * 100% one that would merely round the same number twice.
+   */
+  private getBasicAttackHands(): { main?: BasicAttackHand; off?: BasicAttackHand } {
+    if (!this.isDualWielding()) return {};
+
+    const { right, left, rightPercent, leftPercent } = getHandRates({
+      className: this._class.className,
+      learnedRight: this.totalBonus['weapon_right'],
+      learnedLeft: this.totalBonus['weapon_left'],
+    });
+
+    return {
+      main: { rate: right, percent: rightPercent, label: 'Mão direita', isOffHand: false },
+      off: { rate: left, percent: leftPercent, label: 'Mão esquerda', isOffHand: true },
+    };
+  }
+
+  /**
+   * The element the off hand's strike lands with.
+   *
+   * An endow, a converter, Ventania, an Insígnia or the ammunition overrides both hands at
+   * once, so the two agree; it is only when the attack's element is the main *weapon's*
+   * own that the hands can differ, and then each takes its own. Comparing against the main
+   * weapon's element is how that case is told apart, since `calcPropertyAtkType` falls back
+   * to exactly that value when nothing overrides it: Neutral for a weapon with no element
+   * recorded, and for a bare hand.
+   */
+  private getOffHandPropertyAtk(propertyAtk: ElementType): ElementType {
+    const mainWeaponEle = this.weaponData?.data?.propertyAtk ?? ElementType.Neutral;
+    if (propertyAtk !== mainWeaponEle) return propertyAtk;
+
+    return this.leftWeaponData?.data?.propertyAtk ?? ElementType.Neutral;
   }
 
   get criMultiplier() {
@@ -336,7 +522,6 @@ export class DamageCalculator {
       equipmentBonus: this.equipStatus,
       skillName: this.skillName,
       ammoElement: this.ammoPropertyAtk,
-      cometMultiplier: this.getCometMultiplier(),
       skills: this._class.skillState,
     };
   }
@@ -447,10 +632,6 @@ export class DamageCalculator {
     return this.totalBonus['edp'] > 0;
   }
 
-  private getCometMultiplier() {
-    return this.toPercent(100 + (this.totalBonus['comet'] || 0));
-  }
-
   /**
    *
    * @returns Final damage multiplier
@@ -516,6 +697,18 @@ export class DamageCalculator {
     return 100 + bonus;
   }
 
+  /** Lex Aeterna — the target takes double damage from the next attack, of any kind, and the
+   *  status ends there (client text of skill 78; rAthena battle_calc_damage, `damage *= 2`).
+   *  It works on bosses and has no melee/ranged/magical gate.
+   *
+   *  "The next attack" is one damage instance, and this stage has no notion of which one is
+   *  first: the doubled number is what the cast that consumes Lex Aeterna lands for. Read
+   *  with it on, the hit lines are that one cast; the DPS line is not a sustained figure, and
+   *  a skill that lands as several separate packets only has its first one doubled in game. */
+  private _getLexAeternaMultiplier(): number {
+    return this.totalBonus['lexAeterna'] ? 200 : 0;
+  }
+
   /** Profanação (Profanar Arma's [Shadow Scar]) — each stack on the target takes 3% off its
    *  melee physical resistance, stacking to 20 for 60% (bROWiki). rAthena applies it as a
    *  plain multiplier on the finished damage, not as a DEF reduction:
@@ -535,25 +728,60 @@ export class DamageCalculator {
     return 100 + bonus;
   }
 
-  /** The target's damage-taken stage. rAthena runs each of these as its own
-   *  `damage += damage * x / 100` in sequence, so they **compound**; adding them up instead
-   *  would count the base 100 once per active source and hand the second one a free ×2. That
-   *  became reachable when Profanação joined Garra Sombria — one Executor owns both. A single
-   *  active source, which is every case that existed before, is unchanged either way. */
-  private getDebuffMultiplier(atkType: SkillType) {
-    const sources = [
+  /** The target's damage-taken stage. On LATAM, Ataque Surpresa, Sismo and Garra Sombria add
+   *  their **raw** multipliers, base 100 included. Melee recordings hold the two pairs with
+   *  Garra Sombria on a boss: Sismo -> Garra + Sismo is ×2,1667 = (1,75 + 1,50) ÷ 1,50, and
+   *  Garra -> Garra + Ataque Surpresa is ×1,65714 = (1,75 + 1,15) ÷ 1,75. The first pair is in
+   *  dk-storm-slash-buffed.rrf too (DragonKnight.storm-slash-replay.spec.ts). The three at once
+   *  (4,40) and the ranged side follow the same rule but no recording has them. Lex Aeterna (×2)
+   *  and Profanação (×1,03 per stack) are separate factors, and so is the Insígnia under the
+   *  target. Oleum Sanctum and Explosão de Esporos stay factors of their own here with nothing
+   *  measured either way; the dragon breaths add them (RuneKnight). A single active source is
+   *  unchanged either way. */
+  private getDebuffMultiplier(atkType: SkillType, propertyAtk?: ElementType) {
+    const summed = [
       this._getRaidMultiplier(),
-      this._getGravitationBonus(),
       this._getQuakeBonus(atkType),
-      ...(atkType === SkillType.MELEE
-        ? [this._getDarkClawBonus(atkType), this._getShadowScarBonus(atkType)]
-        : []),
+      this._getDarkClawBonus(atkType),
+    ].filter((n) => n > 0);
+    const summedMultiplier = summed.length ? summed.reduce((acc, n) => acc + this.toPercent(n), 0) : 1;
+    const sources = [
+      this._getInsigniaOnTargetBonus(propertyAtk),
+      this._getGravitationBonus(),
+      this._getLexAeternaMultiplier(),
+      ...(atkType === SkillType.MELEE ? [this._getShadowScarBonus(atkType)] : []),
       ...(atkType === SkillType.RANGE
         ? [this._getSporeExplosionBonus(atkType), this._getOleumSanctumBonus(atkType)]
         : []),
     ];
 
-    return sources.filter((n) => n > 0).reduce((acc, n) => acc * this.toPercent(n), 1);
+    return sources.filter((n) => n > 0).reduce((acc, n) => acc * this.toPercent(n), summedMultiplier);
+  }
+
+  /** The bonuses behind the "Debuff no monstro" stage of a hit: only the ones that can pay on
+   *  its kind, its element and this target, so the breakdown lists every active source and no idle one. */
+  private targetDebuffKeys(atkType: SkillType, propertyAtk?: ElementType): string[] {
+    const insignia = INSIGNIA_ON_TARGET_KEY_BY_ELE[propertyAtk?.toLowerCase()];
+
+    return [
+      ...TARGET_DEBUFF_KEYS,
+      ...(this.monster.isBoss ? [] : ['gravitation']),
+      ...(insignia ? [insignia] : []),
+      ...(atkType === SkillType.MELEE ? ['quake', 'darkClaw', 'shadowScar'] : []),
+      ...(atkType === SkillType.RANGE ? ['quake', 'sporeExplosion', 'oleumSanctum'] : []),
+    ];
+  }
+
+  /** "Qualquer alvo na área receberá 50% a mais de dano físico ou mágico": a ×1,5 of its own on
+   *  the whole hit, status ATK included — not +50 on the elemental modifier. Measured on a
+   *  physical Fogo hit over the Insígnia da Terra (21.697.610 -> 32.546.416, ×1,5000); the other
+   *  three Insígnias and magic follow the client's text, which is the same for all four. */
+  private _getInsigniaOnTargetBonus(propertyAtk?: ElementType): number {
+    const key = INSIGNIA_ON_TARGET_KEY_BY_ELE[propertyAtk?.toLowerCase()];
+    const bonus = key ? this.totalBonus[key] || 0 : 0;
+    if (!bonus) return 0;
+
+    return 100 + bonus;
   }
 
   private getAdvanceKatar() {
@@ -654,6 +882,7 @@ export class DamageCalculator {
       isEquipShield: this.model.shield > 0,
       aspd: this.totalBonus.aspd,
       aspdPercent: this.totalBonus.aspdPercent,
+      aspdFixed: this.totalBonus.aspdFixed || 0,
       decreaseSkillAspdPercent: this.totalBonus.decreaseSkillAspdPercent,
     });
 
@@ -677,8 +906,9 @@ export class DamageCalculator {
 
     const { hitRequireFor100 } = this.monster.data;
 
-    let accuracy = Math.max(5, floor(100 + totalHit - hitRequireFor100));
-    accuracy = Math.min(100, Math.max(accuracy, totalPerfectHit));
+    // Uncapped on purpose: a skill's hit modifier scales this before the 5..100 cap.
+    const rawHitRate = floor(100 + totalHit - hitRequireFor100);
+    const accuracy = hitChance(rawHitRate, totalPerfectHit);
 
     const totalFlee = 100 + 0 + floor(baseLvl + totalAgi + totalLuk / 5 + flee) * 1 + totalCon * 2;
     const totalPerfectDodge = floor(1 + totalLuk * 0.1 + perfectDodge);
@@ -686,6 +916,7 @@ export class DamageCalculator {
     return {
       totalHit,
       totalPerfectHit,
+      rawHitRate,
       accuracy,
       totalFlee,
       totalPerfectDodge,
@@ -830,23 +1061,24 @@ export class DamageCalculator {
    * Apply the PVP reduction to a skill's running total AND record it in the formula
    * graph: one node per gear-reduction category (named + clickable into the target's
    * gear) plus the WoE-castle step. Shared by the physical and magical skill formulas.
-   * Returns the new running total.
+   * Returns the new running total. `push`/`emit` are optional: a `customFormula` skill has
+   * no trace or graph to record the steps in, and still has to take the cut.
    */
   private applyPvpReduction(
     total: number,
     parts: { steps: DefenderReductionStep[]; woe: number },
-    push: (label: string, value: number, keys?: string[]) => void,
-    emit: (id: string, label: string, value: number, keys?: string[], opts?: { extraInputs?: string[]; multiplier?: number }) => void,
+    push?: (label: string, value: number, keys?: string[]) => void,
+    emit?: (id: string, label: string, value: number, keys?: string[], opts?: { extraInputs?: string[]; multiplier?: number }) => void,
   ): number {
     for (const s of parts.steps) {
       total = floor(total * s.factor);
-      push(s.label, total, s.keys);
-      emit(`pvpRed_${s.keys[0]}`, s.label, total, s.keys, { multiplier: s.factor });
+      push?.(s.label, total, s.keys);
+      emit?.(`pvpRed_${s.keys[0]}`, s.label, total, s.keys, { multiplier: s.factor });
     }
     if (parts.woe !== 1) {
       total = floor(total * parts.woe);
-      push('Redução da guerra', total);
-      emit('pvpWoeReduction', 'Redução da guerra', total, [], { multiplier: parts.woe });
+      push?.('Redução da guerra', total);
+      emit?.('pvpWoeReduction', 'Redução da guerra', total, [], { multiplier: parts.woe });
     }
     return total;
   }
@@ -868,7 +1100,7 @@ export class DamageCalculator {
   }
 
   /** `idPrefix`/`baseNodeId`, when passed, additionally build the node-graph chain for
-   *  this group (race→size→element→monsterType→comet→final-multiplier) — each a real
+   *  this group (race→size→element→monsterType→final-multiplier) — each a real
    *  running-total floor(), same shape as skillFormula's own chain, so decomposing it
    *  doesn't touch the actual arithmetic (see plan: floor()-order hazards). */
   private getAtkGroupB(params: { totalAtk: number; idPrefix?: string; baseNodeId?: string; }): { total: number; nodes: DamageFormulaNode[]; } {
@@ -878,8 +1110,7 @@ export class DamageCalculator {
     const element = this.toPercent(this.getElementMultiplier('p'));
     const monsterType = this.toPercent(this.getMonsterTypeMultiplier('p'));
     const monster = 1 + (this.totalBonus.p_monster || 0) / 100;
-    const comet = this.getCometMultiplier();
-    // console.log({ race, size, element, monsterType, comet, monster: this.monster.name });
+    // console.log({ race, size, element, monsterType, monster: this.monster.name });
 
     const nodes: DamageFormulaNode[] = [];
     // `multiplier` is the raw factor (1.25 for +25%); it's carried on the node as a
@@ -910,8 +1141,6 @@ export class DamageCalculator {
       total = floor(total * monster);
       push('monster', 'ATQ x Monstro específico', total, ['p_monster'], monster);
     }
-    total = floor(total * comet);
-    if (comet !== 1) push('comet', 'Cometa', total, ['comet'], comet);
     const beforeFinalMultiplier = total;
     total = this.applyFinalMultiplier(total);
     // Final-multiplier delta (rare) folds silently into the last node, same convention
@@ -983,7 +1212,7 @@ export class DamageCalculator {
     // The variant swings ±(baseAtk × nível da arma × 0.05) — the whole reason ATQ has a
     // min and a max. Shown as a range since a single graph only carries one side of it.
     if (parts.variant) rows.push({ label: 'Variação da arma (±)', display: this.fmtCalc(parts.variant) });
-    if (parts.flatWeaponAtk) rows.push({ label: 'ATQ de Arma (equip)', display: this.fmtCalc(parts.flatWeaponAtk) });
+    if (parts.flatWeaponAtk) rows.push({ label: 'ATQ de arma (bônus)', display: this.fmtCalc(parts.flatWeaponAtk) });
     rows.push({ label: `${parts.isRangeAtk ? 'DES' : 'FOR'} ${this.fmtCalc(parts.mainState)} × ATQ base ÷ 200`, display: this.fmtCalc(parts.statBonus) });
     if (parts.refineBonus) rows.push({ label: 'Bônus de refino', display: this.fmtCalc(parts.refineBonus) });
     if (parts.overUpgradeBonus) rows.push({ label: 'Bônus de sobre-refino', display: this.fmtCalc(parts.overUpgradeBonus) });
@@ -1116,9 +1345,15 @@ export class DamageCalculator {
     return { total: skillAtk + buffAtk + uiMastery + hiddenMastery, skillAtk, buffAtk, uiMastery, hiddenMastery };
   }
 
-  private getWeaponAtk(params: { isEDP: boolean; sizePenalty: number; }) {
+  /**
+   * `weapon` defaults to the main hand. The off hand passes its own `Weapon` so the second
+   * strike of a dual-wield attack is built from its own base ATK, weapon level (which sets
+   * the variance) and refine — everything else about the character is shared, exactly as
+   * rAthena builds `damage2` from `sstatus->lhw` through the same formula as `damage`.
+   */
+  private getWeaponAtk(params: { isEDP: boolean; sizePenalty: number; weapon?: Weapon; }) {
     const { isEDP, sizePenalty } = params;
-    const { baseWeaponAtk, baseWeaponLevel, refineBonus, overUpgradeBonus, highUpgradeBonus } = this.weaponData.data;
+    const { baseWeaponAtk, baseWeaponLevel, refineBonus, overUpgradeBonus, highUpgradeBonus } = (params.weapon ?? this.weaponData).data;
     const variant = baseWeaponAtk * baseWeaponLevel * 0.05;
 
     let pseudoElementAtk = undefined;
@@ -1195,9 +1430,33 @@ export class DamageCalculator {
     // Neutral 1
     let pMultiplier = ElementMapper[this.monster.elementName][propertyAtk];
     pMultiplier = pMultiplier * this.getVIAmp(propertyAtk);
-    pMultiplier += this.getElementResistReduction(propertyAtk);
+    // Cometa ("reduz a resistência aos ataques de todas as propriedades em 50%") joins the same
+    // sum: over Pólen it is worth ×1,25 on Fogo and ×1,50 on every other element of a Neutro.
+    // Its 50 is a share of the table entry, not 50 points: with Água on the Fire Lv1 dummy (150)
+    // dk-storm-slash-buffed.rrf reads ×1,385, over the ×1,333 that points could give at most.
+    // The share gives ×1,345 there, so that state is still 2% under.
+    pMultiplier += this.getElementResistReduction(propertyAtk)
+      + (this.totalBonus['comet'] || 0) * ElementMapper[this.monster.elementName][propertyAtk] / 100;
 
-    return round(this.toPercent(pMultiplier), 2);
+    // Half of a 25, 75, 125 or 175 entry does not fit in two places.
+    const elemental = round(this.toPercent(pMultiplier), this.totalBonus['comet'] ? 4 : 2);
+
+    // The attacker's field multiplies that sum, over the same part of the hit: the status ATK
+    // stays out of both. A Firmamento on Betelgeuse with Vulcão Nv3, Pólen and Cometa up reads
+    // 1.116.938.816 (the recording is not in the repo). With 17 points in the sum (2,67) that is
+    // 9,3% over the engine, with ×1,17 on the whole hit 0,4% under it, and with ×1,17 here
+    // (2,50 → 2,925) within 0,003%. Those count two consumables the simulator does not offer, at
+    // the values another recording gives them: Poção Energizante (+2%) and Bênção de Tyr (+20 ATQ).
+    // Each is worth 1%, so telling the last two readings apart leans on them; ruling out the sum
+    // does not. rAthena renewal does add the points (`ratio += val3`).
+    //
+    // Measured: one physical hit, Vulcão Nv3, a target whose table entry is 100. The client gives
+    // the percentages of the other levels, of Dilúvio and Furacão and of magic in the same words,
+    // and never says how they combine: that those multiply too, and that an entry of 0 stays 0, is
+    // read across from this hit.
+    const field = this.totalBonus[FIELD_KEY_BY_ELE[propertyAtk?.toLowerCase()]] || 0;
+
+    return round(elemental * this.toPercent(100 + field), 6);
   }
 
   /** Reductions to the target's elemental resistance, added (in percentage points)
@@ -1210,10 +1469,10 @@ export class DamageCalculator {
    *  resistance by 100%, or 20% on bosses; Geladinho (Bitter Cold, from Jack Frost
    *  Nova) makes the target take +15% Water damage, i.e. −15% Water resistance; Pólen and
    *  Empalamento (Florescer / Pilares de Pedra under Potencializar Magia Nv4) take the
-   *  target's Fire and Earth resistance down by 100%; an Insígnia under the target adds 50
-   *  to the element it is weak to. The Sage fields (Vulcão / Dilúvio / Furacão) add to the
-   *  same modifier from the attacker's side (rAthena renewal `ratio += val3`). The key per
-   *  element lives in RESIST_REDUCTION_KEYS_BY_ELE, shared with the element table. */
+   *  target's Fire and Earth resistance down by 100%. A Sage field (Vulcão / Dilúvio /
+   *  Furacão) and an Insígnia under the target are not here: each is a factor of its own, in
+   *  getPropertyMultiplier and getDebuffMultiplier. The key per element lives in
+   *  RESIST_REDUCTION_KEYS_BY_ELE, shared with the element table. */
   private getElementResistReduction(propertyAtk: ElementType) {
     const keys = RESIST_REDUCTION_KEYS_BY_ELE[propertyAtk?.toLowerCase()] ?? [];
 
@@ -1235,7 +1494,7 @@ export class DamageCalculator {
     return this.toPercent(pMultiplier);
   }
 
-  private calcTotalAtk(params: { propertyAtk: ElementType; isEDP: boolean; sizePenalty: number; isExcludeCannanball: boolean; isAmmoAttack: boolean; }) {
+  private calcTotalAtk(params: { propertyAtk: ElementType; isEDP: boolean; sizePenalty: number; isExcludeCannanball: boolean; isAmmoAttack: boolean; weapon?: Weapon; }) {
     const { propertyAtk, isEDP, sizePenalty, isExcludeCannanball, isAmmoAttack } = params;
     const propertyMultiplier = this.getPropertyMultiplier(propertyAtk);
 
@@ -1258,8 +1517,8 @@ export class DamageCalculator {
     // lowers the resistance (Oratio, Infecção, Geladinho): `card-gemini-lumen-autoattack.rrf`
     // has an Aspersio'd Cardeal whose basic critical rises 14,0% when Oratio Lv10 lands on
     // the dummy — exactly the −20% on the weapon+equip share of the ATQ (68%) and nothing
-    // on the status ATK (Cardinal.gemini-lumen-autoattack.spec.ts). Ventania keeps the
-    // full multiplier it always had.
+    // on the status ATK (Cardinal.gemini-lumen-autoattack.spec.ts). Cometa is one of those
+    // debuffs, and Ventania is one of those endows.
     //
     // The **poison endow is the exception**: Envenenar Arma (and EDP, which carries one of
     // its own) never reaches the status ATK. Ynk's two 17/09/2026 recordings say it twice.
@@ -1276,14 +1535,12 @@ export class DamageCalculator {
     // second kind. There is no Poison converter in the game, so `propertyAtk === Poison`
     // is Envenenar Arma / Aplicar Toxina and nothing else.
     const isPoisonEndow = this.isEndowedWith(ElementType.Poison);
-    const statusAtkMultiplier = this.isActiveMildwind
-      ? propertyMultiplier
-      : this.isEndowedWith(propertyAtk) && !isEDP && !isPoisonEndow
-        ? this.getPurePropertyMultiplier(propertyAtk)
-        : this.getPropertyMultiplier(ElementType.Neutral);
+    const statusAtkMultiplier = this.isActiveMildwind || (this.isEndowedWith(propertyAtk) && !isEDP && !isPoisonEndow)
+      ? this.getPurePropertyMultiplier(propertyAtk)
+      : this.getPurePropertyMultiplier(ElementType.Neutral);
     const statusAtk = this.getStatusAtk() * 2 * statusAtkMultiplier;
 
-    const { totalMin: _weaMin, totalMax: weaMax, totalMaxOver: weaMaxOver, parts: weaponAtkParts } = this.getWeaponAtk({ sizePenalty, isEDP });
+    const { totalMin: _weaMin, totalMax: weaMax, totalMaxOver: weaMaxOver, parts: weaponAtkParts } = this.getWeaponAtk({ sizePenalty, isEDP, weapon: params.weapon });
     const weaMin = this.isMaximizeWeapon ? weaMax : _weaMin;
 
     const aMin = this.getAtkGroupA({ totalAtk: weaMin + extraAtk });
@@ -1326,7 +1583,7 @@ export class DamageCalculator {
     const buildAtkSteps = (aVal: number, bVal: number): DamageFormulaStep[] => {
       const steps: DamageFormulaStep[] = [];
       let running = statusAtk + floor(bVal * propertyMultiplier);
-      steps.push({ label: 'ATQ', value: running, keys: ['atk'] });
+      steps.push({ label: 'ATQ', value: running, keys: ['atk', 'weaponAtk'] });
       if (aVal !== 0) {
         running = statusAtk + floor((aVal + bVal) * propertyMultiplier);
         steps.push({ label: `ATQ +${this.fmtCalc(this.totalBonus.atkPercent || 0)}%`, value: running, keys: ['atkPercent'] });
@@ -1362,7 +1619,7 @@ export class DamageCalculator {
       };
 
       nodes.push({ id: 'statusAtk', label: 'ATQ Status (STR/DEX/LUK/POW)', value: statusAtk, inputs: [], kind: 'input', calc: statusAtkCalc });
-      nodes.push({ id: 'weaponAtk', label: 'ATQ da Arma', value: weaponAtkValue, inputs: [], kind: 'input', calc: this.buildWeaponAtkCalc(weaponAtkParts, weaponAtkValue) });
+      nodes.push({ id: 'weaponAtk', label: 'ATQ da Arma', value: weaponAtkValue, keys: ['weaponAtk'], inputs: [], kind: 'input', calc: this.buildWeaponAtkCalc(weaponAtkParts, weaponAtkValue) });
       pushInput(extraAtkDetail.equipAtk, 'extraAtk_equip', 'ATQ Equip.', extraAtkDetail.equipAtk, ['atk']);
       pushInput(extraAtkDetail.skillAtk, 'extraAtk_skill', 'ATQ Hab. equip', extraAtkDetail.skillAtk);
       if (extraAtkDetail.ammoAtk) {
@@ -1410,7 +1667,7 @@ export class DamageCalculator {
           id: 'atkElemental',
           label: 'Multiplicador elemental',
           value: bValElement,
-          keys: ['vi', ...RESIST_REDUCTION_KEYS],
+          keys: ELEMENTAL_STAGE_KEYS,
           percent: this.toPercentBonus(propertyMultiplier),
           inputs: [lastBId],
           kind: 'stage',
@@ -1419,7 +1676,7 @@ export class DamageCalculator {
       }
 
       let running = statusAtk + bValElement;
-      nodes.push({ id: 'atk', label: 'ATQ', value: running, keys: ['atk'], inputs: ['statusAtk', lastBId], kind: 'stage' });
+      nodes.push({ id: 'atk', label: 'ATQ', value: running, keys: ['atk', 'weaponAtk'], inputs: ['statusAtk', lastBId], kind: 'stage' });
       let prevId = 'atk';
       if (aVal !== 0) {
         running = statusAtk + floor((aVal + bVal) * propertyMultiplier);
@@ -1544,7 +1801,7 @@ export class DamageCalculator {
     const dmgType = isMelee ? SkillType.MELEE : SkillType.RANGE;
     const advanceKatar = this.getAdvanceKatar();
     const advKatarMultiplier = this.toPercent(100 + advanceKatar);
-    const debuffMultiplier = this.getDebuffMultiplier(dmgType);
+    const debuffMultiplier = this.getDebuffMultiplier(dmgType, element || weaponPropertyAtk);
     const infoForClass = this.infoForClass;
 
     // `trace`, when passed, records the running total after every step in pt-BR —
@@ -1552,7 +1809,7 @@ export class DamageCalculator {
     // skillMinDamage/skillMaxDamage, so the HUD can show the real per-hit formula
     // instead of an approximation. Every other call (rawMinNoCri/rawMaxNoCri) omits it.
     const skillBonusKey = String(SKILL_ID_BY_NAME[skillName] ?? skillName);
-    const debuffKeys = ['raid', 'gravitation', ...(isMelee ? ['quake', 'darkClaw'] : ['quake', 'sporeExplosion', 'oleumSanctum'])];
+    const debuffKeys = this.targetDebuffKeys(dmgType, element || weaponPropertyAtk);
 
     // Also builds the node-graph view (`graphNodes`) when passed — a 1:1 mirror of the
     // `trace` steps below, `emit()` recording both at once so they can never drift.
@@ -2006,13 +2263,12 @@ export class DamageCalculator {
     const matkPercentMultiplier = this.toPercent(100 + this.totalBonus.matkPercent);
 
     const sMatkMultiplier = 1 + this.traitBonus.sMatk * 0.01;
-    const cometMultiplier = this.getCometMultiplier();
     const raceMultiplier = this.toPercent(this.getRaceMultiplier('m'));
     const sizeMultiplier = this.toPercent(this.getSizeMultiplier('m'));
     const elementMultiplier = this.toPercent(this.getElementMultiplier('m'));
     const monsterTypeMultiplier = this.toPercent(this.getMonsterTypeMultiplier('m'));
     const monsterMultiplier = 1 + (this.totalBonus.m_monster || 0) / 100;
-    const debuffMultiplier = this.getDebuffMultiplier(SkillType.MAGICAL);
+    const debuffMultiplier = this.getDebuffMultiplier(SkillType.MAGICAL, skillPropertyAtk);
 
     const skillBonusKey = String(SKILL_ID_BY_NAME[skillName] ?? skillName);
 
@@ -2059,8 +2315,8 @@ export class DamageCalculator {
       // *once*, after the boost, instead of being scaled along with it. Locked to the
       // unit by ElementalMaster.poison-replay.spec.ts.
       total = floor(total * propertyMultiplier);
-      push('Multiplicador elemental', total, ['vi', ...RESIST_REDUCTION_KEYS]);
-      emit('elementalMultiplier', 'Multiplicador elemental', total, ['vi', ...RESIST_REDUCTION_KEYS], { multiplier: propertyMultiplier });
+      push('Multiplicador elemental', total, ELEMENTAL_STAGE_KEYS);
+      emit('elementalMultiplier', 'Multiplicador elemental', total, ELEMENTAL_STAGE_KEYS, { multiplier: propertyMultiplier });
       total = floor(total * sMatkMultiplier);
       push('S.ATQM', total, ['sMatk']);
       emit('sMatk', 'S.ATQM', total, ['sMatk'], { multiplier: sMatkMultiplier });
@@ -2084,12 +2340,6 @@ export class DamageCalculator {
       total = floor(total * matkPercentMultiplier); //tested
       push(`ATQM ${this.fmtCalc(this.totalBonus.matkPercent || 0)}%`, total, ['matkPercent']);
       emit('matkPercent', `ATQM ${this.fmtCalc(this.totalBonus.matkPercent || 0)}%`, total, ['matkPercent'], { multiplier: matkPercentMultiplier });
-      total = floor(total * cometMultiplier);
-      if (cometMultiplier !== 1) {
-        push('Cometa', total, ['comet']);
-        emit('comet', 'Cometa', total, ['comet'], { multiplier: cometMultiplier });
-      }
-
       total = floor(total * baseSkillMultiplier); //tested
       push(`Hab. Base ${this.fmtCalc(skillRatio)}%`, total, ['flatDmg', `flat_${skillName}`, `insignia_ratio_${skillPropertyAtk?.toLowerCase()}`]);
       emit('baseSkillDmg', `Hab. Base ${this.fmtCalc(skillRatio)}%`, total, ['flatDmg', `flat_${skillName}`, `insignia_ratio_${skillPropertyAtk?.toLowerCase()}`], { multiplier: baseSkillMultiplier, calc: ratioCalc });
@@ -2131,8 +2381,9 @@ export class DamageCalculator {
       }
       total = floor(total * debuffMultiplier);
       if (debuffMultiplier !== 1) {
-        push('Debuff no monstro', total, ['raid', 'gravitation']);
-        emit('debuff', 'Debuff no monstro', total, ['raid', 'gravitation'], { multiplier: debuffMultiplier });
+        const debuffKeys = this.targetDebuffKeys(SkillType.MAGICAL, skillPropertyAtk);
+        push('Debuff no monstro', total, debuffKeys);
+        emit('debuff', 'Debuff no monstro', total, debuffKeys, { multiplier: debuffMultiplier });
       }
 
       if (!!finalDmgFormula && typeof finalDmgFormula === 'function') {
@@ -2270,15 +2521,15 @@ export class DamageCalculator {
     };
   }
 
-  private calcBasicDamage(params: { totalMin: number; totalMax: number; minAtkNodes?: DamageFormulaNode[]; maxAtkNodes?: DamageFormulaNode[]; }) {
-    const { totalMax, totalMin, minAtkNodes, maxAtkNodes } = params;
+  private calcBasicDamage(params: { totalMin: number; totalMax: number; propertyAtk: ElementType; minAtkNodes?: DamageFormulaNode[]; maxAtkNodes?: DamageFormulaNode[]; hand?: BasicAttackHand; }) {
+    const { totalMax, totalMin, propertyAtk, minAtkNodes, maxAtkNodes, hand } = params;
     const { range, melee, dmg } = this.totalBonus;
     const isRangeType = this.isRangeAtk();
     const dmgType = isRangeType ? SkillType.RANGE : SkillType.MELEE;
     const rangedDmg = isRangeType ? range : melee;
     const rangedMultiplier = this.toPercent(rangedDmg + 100);
     const advKatarMultiplier = (100 + this.getAdvanceKatar()) / 100;
-    const debuffMultiplier = this.getDebuffMultiplier(dmgType);
+    const debuffMultiplier = this.getDebuffMultiplier(dmgType, propertyAtk);
     const dmgMultiplier = this.toPercent(dmg + this.getFlatDmg('basicAtk') + 100);
     const extraDmg = this._class.getAdditionalDmg(this.infoForClass);
     const extraBasicDmg = this._class.getAdditionalBasicDmg(this.infoForClass);
@@ -2289,7 +2540,7 @@ export class DamageCalculator {
 
     // Basic damage applies both PVP reduction layers at the final stage; combine them
     // into the one multiplier the basic-attack formula graph shows.
-    const pvpParts = this.getPvpReductionParts({ dmgType: 'physical', isSkill: false, isMelee: !isRangeType, attackElement: this.basicPropertyAtk });
+    const pvpParts = this.getPvpReductionParts({ dmgType: 'physical', isSkill: false, isMelee: !isRangeType, attackElement: propertyAtk });
     const pvpMult = pvpParts.defender * pvpParts.woe;
 
     const formula = (totalAtk: number, isCalcDef = true, atkNodes?: DamageFormulaNode[]) => {
@@ -2330,9 +2581,18 @@ export class DamageCalculator {
       if (isCalcDef) total = total - softDef;
       if (isCalcDef) emit('basicSoftDef', `DEF -${this.fmtCalc(softDef)}`, total);
       total = floor(total * debuffMultiplier);
-      if (debuffMultiplier !== 1) emit('basicDebuff', 'Debuff no monstro', total, ['raid', 'gravitation'], debuffMultiplier);
+      if (debuffMultiplier !== 1) emit('basicDebuff', 'Debuff no monstro', total, this.targetDebuffKeys(dmgType, propertyAtk), debuffMultiplier);
       total = floor(total * pvpMult); // PVP: última linha (1 when no player target)
       if (pvpMult !== 1) emit('basicPvp', 'Redução PVP', total, [], pvpMult);
+      // Dual wielding, last of all: rAthena's battle_calc_attack_left_right_hands runs
+      // after the weapon-attack path is otherwise complete and scales the finished damage
+      // — `ATK_RATER(wd->damage, 70 + skill*10)` for the right hand, `ATK_RATEL(wd->damage2,
+      // 50 + skill*10)` for the left — then clamps each to 1, which is what the floor below
+      // does. Absent while single wielding, where the branch is never entered at all.
+      if (hand) {
+        total = floor(total * hand.rate);
+        emit(hand.isOffHand ? 'basicOffHandMastery' : 'basicMainHandMastery', `${hand.label} ${this.fmtCalc(hand.percent)}%`, total, [hand.isOffHand ? 'weapon_left' : 'weapon_right'], hand.rate);
+      }
 
       const final = this.toPreventNegativeDmg(total);
       if (final !== total) emit('basicFloor', 'Dano mínimo', final);
@@ -2363,8 +2623,8 @@ export class DamageCalculator {
     return { basicMinDamage, basicMaxDamage, basicFormulaGraph: minResult.graph && maxResult.graph ? { min: { nodes: minResult.graph }, max: { nodes: maxResult.graph } } : undefined };
   }
 
-  private calcBasicCriDamage(params: { totalMaxAtk: number; totalMaxAtkOver: number; maxAtkNodes?: DamageFormulaNode[]; maxOverAtkNodes?: DamageFormulaNode[]; }) {
-    const { totalMaxAtk, totalMaxAtkOver, maxAtkNodes, maxOverAtkNodes } = params;
+  private calcBasicCriDamage(params: { totalMaxAtk: number; totalMaxAtkOver: number; propertyAtk: ElementType; maxAtkNodes?: DamageFormulaNode[]; maxOverAtkNodes?: DamageFormulaNode[]; hand?: BasicAttackHand; }) {
+    const { totalMaxAtk, totalMaxAtkOver, propertyAtk, maxAtkNodes, maxOverAtkNodes, hand } = params;
     const { range, melee, criDmg, dmg } = this.totalBonus;
 
     const bonusCriDmgMultiplier = this.toPercent((criDmg || 0) + 100);
@@ -2372,7 +2632,7 @@ export class DamageCalculator {
     const dmgType = isRangeType ? SkillType.RANGE : SkillType.MELEE;
     const rangedDmg = isRangeType ? range : melee;
     const advKatarMultiplier = (100 + this.getAdvanceKatar()) / 100;
-    const debuffMultiplier = this.getDebuffMultiplier(dmgType);
+    const debuffMultiplier = this.getDebuffMultiplier(dmgType, propertyAtk);
     const rangedMultiplier = this.toPercent(rangedDmg + 100);
     const dmgMultiplier = this.toPercent(dmg + this.getFlatDmg('basicAtk') + 100);
     const extraDmg = this._class.getAdditionalDmg(this.infoForClass) * this.criMultiplier;
@@ -2383,7 +2643,7 @@ export class DamageCalculator {
     const softDef = finalSoftDef;
 
     // Critical basic damage applies both PVP reduction layers at the final stage.
-    const pvpParts = this.getPvpReductionParts({ dmgType: 'physical', isSkill: false, isMelee: !isRangeType, attackElement: this.basicPropertyAtk });
+    const pvpParts = this.getPvpReductionParts({ dmgType: 'physical', isSkill: false, isMelee: !isRangeType, attackElement: propertyAtk });
     const pvpMult = pvpParts.defender * pvpParts.woe;
 
     const formula = (totalAtk: number, isCalcDef = true, atkNodes?: DamageFormulaNode[]) => {
@@ -2416,9 +2676,15 @@ export class DamageCalculator {
       total = floor(total * this.criMultiplier);
       emit('basicCriBase', `Crítico base ${this.fmtCalc(round(this._BASE_CRI_MULTIPLIER * 100, 0))}% + T.Crít ${this.fmtCalc(this.traitBonus.cRate)}%`, total, ['cRate'], this.criMultiplier);
       total = floor(total * debuffMultiplier);
-      if (debuffMultiplier !== 1) emit('basicCriDebuff', 'Debuff no monstro', total, ['raid', 'gravitation'], debuffMultiplier);
+      if (debuffMultiplier !== 1) emit('basicCriDebuff', 'Debuff no monstro', total, this.targetDebuffKeys(dmgType, propertyAtk), debuffMultiplier);
       total = floor(total * pvpMult); // PVP: última linha (1 when no player target)
       if (pvpMult !== 1) emit('basicCriPvp', 'Redução PVP', total, [], pvpMult);
+      // Same last step as the ordinary basic attack — a critical is still a normal attack,
+      // so it goes through battle_calc_attack_left_right_hands exactly the same way.
+      if (hand) {
+        total = floor(total * hand.rate);
+        emit(hand.isOffHand ? 'basicCriOffHandMastery' : 'basicCriMainHandMastery', `${hand.label} ${this.fmtCalc(hand.percent)}%`, total, [hand.isOffHand ? 'weapon_left' : 'weapon_right'], hand.rate);
+      }
 
       const final = this.toPreventNegativeDmg(total);
       if (final !== total) emit('basicCriFloor', 'Dano mínimo', final);
@@ -2475,13 +2741,47 @@ export class DamageCalculator {
       isAmmoAttack: this.isRangeAtk() || !this.weaponData?.data?.typeName,
     });
 
-    let { basicMinDamage, basicMaxDamage, basicFormulaGraph } = this.calcBasicDamage({ totalMin: totalMin, totalMax: totalMaxOver, minAtkNodes, maxAtkNodes: maxOverAtkNodes });
+    // Dual wielding splits the normal attack in two. The main hand keeps this whole path
+    // and its formula graph, now scaled by the right-hand rate; the off hand runs the same
+    // pipeline again below with its own weapon and is reported on its own line, because
+    // the two are separate damage values in the game too (`wd->damage` and `wd->damage2`)
+    // and summing them into one min–max would invent a range neither strike ever rolls.
+    const hands = this.getBasicAttackHands();
+    let { basicMinDamage, basicMaxDamage, basicFormulaGraph } = this.calcBasicDamage({ totalMin: totalMin, totalMax: totalMaxOver, propertyAtk: this.basicPropertyAtk, minAtkNodes, maxAtkNodes: maxOverAtkNodes, hand: hands.main });
     let { criMinDamage, criMaxDamage, basicFormulaGraphCri } = this.calcBasicCriDamage({
       totalMaxAtk: totalMax,
       totalMaxAtkOver: totalMaxOver,
+      propertyAtk: this.basicPropertyAtk,
       maxAtkNodes,
       maxOverAtkNodes,
+      hand: hands.main,
     });
+
+    let offHand: OffHandDamage | undefined;
+    if (hands.off) {
+      const offPropertyAtk = this.getOffHandPropertyAtk(propertyAtk);
+      const offTotals = this.calcTotalAtk({
+        propertyAtk: offPropertyAtk,
+        sizePenalty,
+        isEDP: this.isActiveEDP(''),
+        isExcludeCannanball: true,
+        // The off hand is always a melee weapon — nothing that fires ammunition can be
+        // held there — so the quiver never joins its strike.
+        isAmmoAttack: false,
+        weapon: this.leftWeaponData,
+      });
+      const offBasic = this.calcBasicDamage({ totalMin: offTotals.totalMin, totalMax: offTotals.totalMaxOver, propertyAtk: offPropertyAtk, hand: hands.off });
+      const offCri = this.calcBasicCriDamage({ totalMaxAtk: offTotals.totalMax, totalMaxAtkOver: offTotals.totalMaxOver, propertyAtk: offPropertyAtk, hand: hands.off });
+      offHand = {
+        offHandMinDamage: offBasic.basicMinDamage,
+        offHandMaxDamage: offBasic.basicMaxDamage,
+        offHandCriMinDamage: offCri.criMinDamage,
+        offHandCriMaxDamage: offCri.criMaxDamage,
+        offHandPropertyAtk: offPropertyAtk,
+        mainHandRate: hands.main.percent,
+        offHandRate: hands.off.percent,
+      };
+    }
 
     const criShield = this.monster.data.criShield;
     const misc = this.getMiscData();
@@ -2543,13 +2843,17 @@ export class DamageCalculator {
         basicAccuracy = 100;
       }
     }
+    // Both hands swing on the same attack command, so one attack cycle delivers both
+    // strikes and the DPS counts them together. This is where equipping an off hand stops
+    // being a pure loss: it buys a second strike at the price of the ASPD the engine
+    // already charged for it.
     const basicDps = calcDmgDps({
       accRate: basicAccuracy,
       cri: criRateToMonster,
-      criDmg: floor((criMinDamage + criMaxDamage) / 2),
+      criDmg: floor((criMinDamage + criMaxDamage) / 2) + (offHand ? floor((offHand.offHandCriMinDamage + offHand.offHandCriMaxDamage) / 2) : 0),
       hitsPerSec: basicAspd.hitsPerSec,
-      max: basicMaxDamage,
-      min: basicMinDamage,
+      max: basicMaxDamage + (offHand?.offHandMaxDamage ?? 0),
+      min: basicMinDamage + (offHand?.offHandMinDamage ?? 0),
     });
 
     const { pAtk, sMatk, cRate } = this.traitBonus;
@@ -2576,11 +2880,18 @@ export class DamageCalculator {
       cRate,
       basicFormulaGraph,
       basicFormulaGraphCri,
+      ...offHand,
     };
 
     const [, _skillName, skillLevelStr] = skillValue?.match(/(.+)==(\d+)/) ?? [];
+    // Resolved the same three ways the rotation resolves one — the entry's own `value`, its
+    // `values[]` aliases and each `levelList[].value`. The aliases matter: a skill that used
+    // to be two catalog entries keeps the retired entry's string in `values`, and a share
+    // link or saved simulation built before the merge still carries it. Without the alias
+    // leg such a rotation row resolves to nothing, which `isValidSkill` below reads as
+    // "basic attack only" — the row would silently stop dealing damage.
     let skillData = args.skillData ? applyPreviewBuffs(resolveRebalancedSkill(args.skillData, this.infoForClass.model.skillFormulaVersion))
-      : this._class.getAtkSkills(this.infoForClass.model.skillFormulaVersion).find((a) => a.value === skillValue || a.levelList?.findIndex((b) => b.value === skillValue) >= 0);
+      : findRotationSkill(this._class.getAtkSkills(this.infoForClass.model.skillFormulaVersion), skillValue);
     const isValidSkill = !!_skillName && !!skillLevelStr && typeof skillData?.formula === 'function';
 
     if (!isValidSkill) return { basicDmg, misc, basicAspd };
@@ -2603,17 +2914,14 @@ export class DamageCalculator {
       getElement,
       currentHpFn,
       currentSpFn,
-      maxStack: stackLimit = 0,
-      minStack = 0,
-      defaultStack = stackLimit,
       forceCri = false,
       verifyItemFn,
     } = skillData;
 
     const chosenStack = this.infoForClass.model.skillStacks?.[skillName];
-    const maxStack = stackLimit > 0
-      ? Math.max(minStack, Math.min(stackLimit, Number.isFinite(chosenStack) ? chosenStack! : defaultStack))
-      : 0;
+    // Resolved here rather than destructured because the bound itself can be per level:
+    // Florescer scatters 4 flowers at Nv1 and 20 at Nv5.
+    const { count: stackCount } = stackRange(skillData, skillLevel, chosenStack);
 
     const currentHp = typeof currentHpFn === 'function' ? currentHpFn(maxHp) : 0;
     const currentSp = typeof currentSpFn === 'function' ? currentSpFn(maxSp) : 0;
@@ -2624,7 +2932,7 @@ export class DamageCalculator {
       maxSp,
       currentHp,
       currentSp,
-      stack: maxStack,
+      stack: stackCount,
       pAtk,
     };
 
@@ -2658,27 +2966,51 @@ export class DamageCalculator {
       formulaParams,
     };
 
+    const isMelee = typeof _isMelee === 'function' ? _isMelee(this.weaponData.data.typeName, formulaParams) : !!_isMelee;
+
     let calculated: DamageResultModel;
     let noStackMaxCriDamage = 0;
     let noStackMaxDamage = 0;
     let noStackMinCriDamage = 0;
     let noStackMinDamage = 0;
 
-    if (customFormula && typeof customFormula === 'function') {
+    if (skillData.isUtility) {
+      calculated = noDamage(skillData.element || propertyAtk, sizePenalty);
+    } else if (customFormula && typeof customFormula === 'function') {
       const skillPropertyAtk = typeof getElement === 'function' ? getElement(skillValue, this.infoForClass) : skillData.element || propertyAtk;
       const propertyMultiplier = this.getPropertyMultiplier(skillPropertyAtk);
+      const insigniaMultiplier = this.toPercent(this._getInsigniaOnTargetBonus(skillPropertyAtk) || 100);
 
+      // A customFormula builds the whole total itself, so every stage the pipeline owns has
+      // to be re-applied here or it is simply missing for these skills.
+      //
       // The target's own reduction (red aura, Aliviar) belongs to the monster, not to the
       // formula, so it is applied here rather than left to each customFormula — the two
       // dragon breaths used to skip it, and Aliviar on Betelgeuse changed nothing for them.
+      //
+      // PVP was the same hole: the defender's gear reductions and the WoE-castle layer live
+      // at the two traced call sites (calcPhysicalSkillDamage / calcMagicalSkillDamage),
+      // which this branch replaces, so a breath landed on a player for exactly its dummy
+      // damage — reported on card oua6mspqhIrWSikUbSCO. Applied before the aura, the same
+      // order as the traced paths, and in the "habilidade" channel since this is a skill
+      // (docs/pvp.md §2). It takes the cut without a trace node: these skills have no
+      // formula trace at all (see skillFormulaTrace), so there is nothing to push into.
+      //
+      // What the branch still skips is skipped on purpose — the custom formulas subtract
+      // DEF, scale by the element and read their own equip-skill bonus themselves.
+      const pvpPartsCustom = this.pvp.mode !== 'none'
+        ? this.getPvpReductionParts({ dmgType: isMatk ? 'magical' : 'physical', isSkill: true, isMelee, attackElement: skillPropertyAtk })
+        : null;
+      const rawCustom = customFormula({
+        ...formulaParams,
+        baseSkillDamage,
+        sizePenalty,
+        // The formulas have one slot for the element, and the Insígnia under the target rides it.
+        propertyMultiplier: propertyMultiplier * insigniaMultiplier,
+        ...this.getPhisicalDefData(),
+      });
       const d = this.applyAuraReduction(
-        customFormula({
-          ...formulaParams,
-          baseSkillDamage,
-          sizePenalty,
-          propertyMultiplier,
-          ...this.getPhisicalDefData(),
-        }),
+        pvpPartsCustom ? this.applyPvpReduction(rawCustom, pvpPartsCustom) : rawCustom,
       );
       calculated = {
         canCri: false,
@@ -2696,7 +3028,7 @@ export class DamageCalculator {
     } else {
       calculated = isMatk ? this.calcMagicalSkillDamage(params) : this.calcPhysicalSkillDamage(params);
 
-      if (maxStack > 0) {
+      if (stackCount > 0) {
         const noStackParam = { ...params, baseSkillDamage: noStackNaseSkillDamage };
         const noStackCalculated = isMatk ? this.calcMagicalSkillDamage(noStackParam) : this.calcPhysicalSkillDamage(noStackParam);
         noStackMinDamage = noStackCalculated.rawMinNoCri;
@@ -2706,17 +3038,23 @@ export class DamageCalculator {
       }
     }
 
-    calculated = repeatPackets(calculated, typeof skillData.damageRepeat === 'function' ? skillData.damageRepeat(formulaParams) : skillData.damageRepeat ?? 1);
+    const totalHit = typeof _totalHit === 'function' ? _totalHit(formulaParams) : _totalHit;
+    const mainRepeat = packetCount(skillData.damageRepeat, formulaParams);
+    // The packet as it lands, before the repeat multiplies it, so a component can print
+    // "19 x 7.526 cada" instead of only the product. `repeatPackets` returns a copy, so
+    // this keeps holding the per-packet figures.
+    const mainPacket = calculated;
+    calculated = repeatPackets(calculated, mainRepeat);
     let { minDamage, maxDamage } = calculated;
-    let skillPart2Label = '';
     let skillMinDamage2 = 0;
     let skillMaxDamage2 = 0;
+    let skillComponents: SkillDamageComponent[] | undefined;
     // A part2 whose ratio comes out at zero is not there at all (Tufão Destrutivo's extra hit
     // off Potencializar Magia Nv1): run through the chain it would still print the 1 damage
     // the soft-MDEF floor leaves, as a second line the skill does not have.
     const hasPart2 = typeof part2?.formula === 'function' && part2.formula(formulaParams) + this.getFlatDmg(skillName) > 0;
     if (hasPart2) {
-      const { formula: formula2, isMatk: isPart2Matk, isIncludeMain, label } = part2;
+      const { formula: formula2, isMatk: isPart2Matk, isIncludeMain, labelKey = 'skd.part.additional' } = part2;
       const _baseSkillDamage2 =
         formula2(formulaParams) + this.getFlatDmg(skillName);
       const baseSkillDamage2 = floor(_baseSkillDamage2);
@@ -2732,29 +3070,45 @@ export class DamageCalculator {
       };
 
       const part2Result = isPart2Matk ? this.calcMagicalSkillDamage(params2) : this.calcPhysicalSkillDamage(params2);
-      const calcPart2 = repeatPackets(part2Result, typeof part2.damageRepeat === 'function' ? part2.damageRepeat(formulaParams) : part2.damageRepeat ?? 1);
+      const part2Repeat = packetCount(part2.damageRepeat, formulaParams);
+      const calcPart2 = repeatPackets(part2Result, part2Repeat);
 
       if (isIncludeMain) {
         minDamage += calcPart2.minDamage;
         maxDamage += calcPart2.maxDamage;
       } else {
-        skillPart2Label = label;
         skillMinDamage2 = calcPart2.minDamage;
         skillMaxDamage2 = calcPart2.maxDamage;
       }
 
-      // The graph is built inside the main part's own calc, so its last stage is the
-      // first hit alone while the row above it shows both. Append the second part as a
-      // step of its own — whether or not it is folded into the main figure, since the
-      // rotation counts it either way — so the chain closes on the number the reader
-      // is looking at.
-      const appendPart2Step = (nodes: DamageFormulaNode[] | undefined, extra: number) => {
-        if (!nodes?.length || !extra) return;
-        const prev = nodes[nodes.length - 1];
-        nodes.push({ id: 'part2Dmg', label: `+ ${label}`, value: prev.value + extra, inputs: [prev.id], kind: 'stage' });
+      // The two parts carry different ratios, so one chain cannot explain both: the main
+      // part's graph closes on its own figure while the row above it shows the pair. Name
+      // each part and expose it with its own complete derivation, then close on the sum —
+      // the same composition Combo Rápido already uses for its three skills (see
+      // calculateFlashCombo). The second part counts either way, folded into the main
+      // figure or not, because the rotation counts it either way. `totalHit` repeats the
+      // pair as a whole, so it belongs to both counts.
+      // Only a part the client names carries a key; the first part of a skill whose
+      // client text names neither falls back to the skill's own name, which is as
+      // translated as every other skill name in the app.
+      const part1LabelKey = skillData.part1LabelKey;
+      const part1Label = part1LabelKey ? undefined : resolveSkillMeta(skillName)?.label ?? skillName;
+      skillComponents = [
+        { labelKey: part1LabelKey, label: part1Label,
+          hits: mainRepeat * totalHit, perHitMin: mainPacket.minDamage, perHitMax: mainPacket.maxDamage },
+        { labelKey, hits: part2Repeat * totalHit, perHitMin: part2Result.minDamage, perHitMax: part2Result.maxDamage },
+      ];
+      const noCriComponents: SkillDamageComponent[] = [
+        { ...skillComponents[0], perHitMin: mainPacket.rawMinNoCri, perHitMax: mainPacket.rawMaxNoCri },
+        { ...skillComponents[1], perHitMin: part2Result.rawMinNoCri, perHitMax: part2Result.rawMaxNoCri },
+      ];
+      calculated = {
+        ...calculated,
+        skillFormulaGraph: calculated.skillFormulaGraph
+          && componentGraphs(skillComponents, [calculated.skillFormulaGraph, calcPart2.skillFormulaGraph], 'skd.damageTotal'),
+        skillFormulaGraphNoCri: calculated.skillFormulaGraphNoCri
+          && componentGraphs(noCriComponents, [calculated.skillFormulaGraphNoCri, calcPart2.skillFormulaGraphNoCri], 'skd.damageTotal'),
       };
-      appendPart2Step(calculated.skillFormulaGraph?.min?.nodes, calcPart2.minDamage);
-      appendPart2Step(calculated.skillFormulaGraph?.max?.nodes, calcPart2.maxDamage);
     }
 
     const skillAspd = calcSkillAspd({ skillData, status: this.status, totalEquipStatus: this.totalBonus, skillLevel });
@@ -2772,18 +3126,21 @@ export class DamageCalculator {
     });
     const actualCri = skillCriRateBreakdown.total;
 
-    const skillAccRate = isHit100 || isMatk ? 100 : Math.max(0, Math.min(100,
-      skillData.accuracy?.({ ...formulaParams, accuracy: misc.accuracy }) ?? misc.accuracy));
+    const skillAccRate = isHit100 || isMatk ? 100
+      : skillData.accuracy ? hitChance(skillData.accuracy({ ...formulaParams, accuracy: misc.rawHitRate }), misc.totalPerfectHit)
+      : misc.accuracy;
     const { avgCriDamage, avgNoCriDamage } = calculated;
 
-    const totalHit = typeof _totalHit === 'function' ? _totalHit(formulaParams) : _totalHit;
     const isAutoSpell = autoSpellChance != 1;
     // The `||` is the "skill has no cast data at all" fallback. It used to fire on every
     // slow skill too — `totalHitPerSec` was floored to one decimal, so anything past a 10s
     // hit period read 0 and silently borrowed the basic ASPD rate (Firmamento's 61s cycle
     // came out at 2 uses/s). calc-skill-aspd.ts now keeps enough decimals that a real cast
     // always reports a real rate, which leaves this fallback to the case it was written for.
-    const skillHitsPerSec = skillAspd.timingUnknown ? 0 : Math.min(skillAspd.totalHitPerSec || basicAspd.hitsPerSec, basicAspd.hitsPerSec);
+    // `ignoreAspdFloor` lifts the cap for the skills that are not paced by the attack
+    // motion — today only Aegis Inferi, reported by Hatakashi on card tQu6cQrmdmxtWDyUKgRI.
+    const aspdCap = skillData.ignoreAspdFloor ? Number.POSITIVE_INFINITY : basicAspd.hitsPerSec;
+    const skillHitsPerSec = skillAspd.timingUnknown ? 0 : Math.min(skillAspd.totalHitPerSec || basicAspd.hitsPerSec, aspdCap);
     // A separate second packet contributes to every use, including the DPS row.
     // The averages above describe only the main packet.
     const skillDpsInputMin = (avgNoCriDamage || minDamage) + skillMinDamage2;
@@ -2803,13 +3160,12 @@ export class DamageCalculator {
     const hitKill = Math.ceil(this.monster.data.hp / minDamage);
 
     const totalPene = isMatk ? this.getTotalMagicalPene() : basicDmg.totalPene;
-    const isMelee = _isMelee != null && typeof _isMelee === 'function' ? _isMelee(this.weaponData.data.typeName, formulaParams) : !!_isMelee;
 
     const label = calculated.canCri ? 'SkillCri' : 'Skill';
     const { totalPeneRes, totalPeneMres } = this.getPeneResMres();
 
     const skillDmg: SkillDamageSummaryModel = {
-      skillDamageLabel: `${label}` + (maxStack > 0 ? ` ${maxStack} stacks` : ''),
+      skillDamageLabel: `${label}` + (stackCount > 0 ? ` ${stackCount} stacks` : ''),
       skillNoStackDamageLabel: `${label} 0 stack`,
       baseSkillDamage,
       dmgType: isMatk ? SkillType.MAGICAL : isMelee ? SkillType.MELEE : SkillType.RANGE,
@@ -2837,10 +3193,9 @@ export class DamageCalculator {
       // (e.g. Sonic Blow's criDmgPercentage: 0.5) — exposed so the UI can flag when
       // "Dano Crít." isn't the full crit bonus.
       skillCriDmgPercentage: skillData?.criDmgPercentage ?? 1,
-      skillPart2Label,
       skillMinDamage2,
       skillMaxDamage2,
-      maxStack,
+      maxStack: stackCount,
       noStackMaxCriDamage,
       noStackMaxDamage,
       noStackMinCriDamage,
@@ -2855,6 +3210,7 @@ export class DamageCalculator {
       skillFormulaTraceNoCri: calculated.skillFormulaTraceNoCri,
       skillFormulaGraph: calculated.skillFormulaGraph,
       skillFormulaGraphNoCri: calculated.skillFormulaGraphNoCri,
+      skillComponents,
 
       // Verbatim inputs to the calcDmgDps() call above — exposed so the UI can
       // render a step-by-step DPS derivation that always reconciles with
@@ -2915,23 +3271,12 @@ export class DamageCalculator {
     const skillAspd = { ...timing, hitPeriod, totalHitPerSec: floor(1 / hitPeriod, 6) };
     const hitsPerSec = Math.min(skillAspd.totalHitPerSec, base.basicAspd.hitsPerSec);
     const skillDps = calcDmgDps({ min, max, cri: 0, criDmg: 0, hitsPerSec, accRate: base.misc.accuracy });
-    const graph = (side: 'min' | 'max'): DamageFormulaGraph => {
-      const nodes: DamageFormulaNode[] = pieces.map((piece, index) => ({
-        id: `comboPart${index}`,
-        label: `${piece.label} Nv ${piece.level}`,
-        value: (side === 'min' ? piece.damage.skillMinDamage : piece.damage.skillMaxDamage) * piece.damage.skillTotalHit,
-        detail: piece.damage.skillFormulaGraph ? {
-          graph: piece.damage.skillFormulaGraph,
-          hits: piece.damage.skillTotalHit,
-          min: piece.damage.skillMinDamage * piece.damage.skillTotalHit,
-          max: piece.damage.skillMaxDamage * piece.damage.skillTotalHit,
-        } : undefined,
-        inputs: [], kind: 'input',
-      }));
-      nodes.push({ id: 'comboSum', label: 'Soma dos golpes', value: side === 'min' ? min : max,
-        inputs: nodes.map((node) => node.id), kind: 'stage' });
-      return { nodes };
-    };
+    const components: SkillDamageComponent[] = pieces.map((piece) => ({
+      label: `${piece.label} Nv ${piece.level}`,
+      hits: piece.damage.skillTotalHit,
+      perHitMin: piece.damage.skillMinDamage,
+      perHitMax: piece.damage.skillMaxDamage,
+    }));
     const skillDmg: SkillDamageSummaryModel = {
       ...(pieces[0]?.damage ?? this.zeroSkillDmg),
       baseSkillDamage: 0,
@@ -2951,7 +3296,9 @@ export class DamageCalculator {
       skillDpsInputMax: max,
       skillDpsInputCriDmg: 0,
       skillDpsInputHitsPerSec: hitsPerSec,
-      skillFormulaGraph: { min: graph('min'), max: graph('max') },
+      skillFormulaGraph: componentGraphs(components, pieces.map((piece) => piece.damage.skillFormulaGraph), 'skd.hitsSum'),
+      // The rows belong to the skill the first piece came from, not to the sequence.
+      skillComponents: undefined,
       skillFormulaTrace: {
         min: pieces.map((piece) => ({ label: `${piece.label} Nv ${piece.level}`, value: piece.damage.skillMinDamage * piece.damage.skillTotalHit })),
         max: pieces.map((piece) => ({ label: `${piece.label} Nv ${piece.level}`, value: piece.damage.skillMaxDamage * piece.damage.skillTotalHit })),
@@ -2966,7 +3313,8 @@ export class DamageCalculator {
 
     return {
       totalStatusAtk: this.getStatusAtk(),
-      totalEquipAtk: equipAtk + skillAtk + striking,
+      // Impositio Manus prints in this line although it joins the weapon ATK in the damage.
+      totalEquipAtk: equipAtk + skillAtk + striking + (this.totalBonus['weaponAtk'] || 0),
       totalMasteryAtk: skillAtkMastery + buffAtk + uiMastery,
       totalHideMasteryAtk: hiddenMastery,
       totalBuffAtk: buffAtk,

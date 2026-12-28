@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { translate } from '../../../core/i18n';
+import { DEFAULT_CATALOG } from '../../../i18n';
 import { buildStatsSummary, statOriginFor, StatsSummaryOptions, SummaryRow } from './stats-summary';
 
 /** The component's own cast/delay formatter, in the shape the builder receives it:
@@ -7,7 +9,13 @@ const bonusValueText = (key: string, value: number): string => (key === 'fct' ? 
 
 /** Every key is sourced, so the builder marks every keyed row clickable; the tests that
  *  care about clickability say so themselves. */
-const OPTS: StatsSummaryOptions = { bonusValueText, canBreakdown: () => true };
+const OPTS: StatsSummaryOptions = {
+  // The real catalog rather than a stub: every label the cases below name is the one the
+  // panel prints, so a renamed entry fails here instead of silently changing the panel.
+  text: (key, params) => translate(DEFAULT_CATALOG, key, params),
+  bonusValueText,
+  canBreakdown: () => true,
+};
 
 /** A totalSummary skeleton carrying only what the panel reads, with the design's numbers. */
 function summary(over: any = {}) {
@@ -272,11 +280,11 @@ describe('stat origins', () => {
     expect(statOriginFor(['flee', 'perfectDodge'])!.total(cur)).toBe(519);
     expect(statOriginFor(['hp', 'hpPercent'])!.total(cur)).toBe(81714);
     expect(statOriginFor(['def'])!.total(cur)).toBe(581);
-    expect(statOriginFor(['atk'])!.total(cur)).toBe(1705);
+    expect(statOriginFor(['atk', 'weaponAtk'])!.total(cur)).toBe(1705);
   });
 
   it('survives a half-built summary rather than printing NaN', () => {
-    for (const keys of [['hit'], ['atk'], ['matk'], ['hp', 'hpPercent'], ['res']]) {
+    for (const keys of [['hit'], ['atk', 'weaponAtk'], ['matk'], ['hp', 'hpPercent'], ['res']]) {
       expect(statOriginFor(keys)!.total(undefined)).toBe(0);
       expect(statOriginFor(keys)!.total({})).toBe(0);
     }

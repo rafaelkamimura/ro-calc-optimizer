@@ -5,12 +5,20 @@ import { SKILL_NAME } from '../constants/skill-name';
 import { WeaponTypeName } from '../constants/weapon-type-mapper';
 import { Weapon } from '../domain';
 import { DamageFormulaCalc } from '../models/damage-summary.model';
+import type { TextKey } from '../i18n';
 import { ClassAutoCastDefinition } from '../models/auto-cast.model';
 import { EquipmentSummaryModel } from '../models/equipment-summary.model';
 import { AdditionalBonusInput, InfoForClass, SkillRef, SkillStateCtx } from '../models/info-for-class.model';
-import { ASPD_CAP, sortSkill } from '../utils';
+import {
+  JOB_4_MAX_JOB_LEVEL,
+  JOB_4_MIN_MAX_LEVEL,
+  JOB_4_PREVIEW_MAX_JOB_LEVEL,
+  JOB_4_PREVIEW_MIN_MAX_LEVEL,
+} from '../app-config';
+import { ASPD_CAP, sortSkill, StackLimits } from '../utils';
 import { AspdTable } from './_aspd-table';
 import { ClassName } from './_class-name';
+import { JOB_TIER_CAPS } from './_job-tier';
 import { rebalancedSkillCatalog } from '../skills/rebalance-2026';
 import type { SkillFormulaVersion } from '../skills/skill-formula-version';
 import { previewSkillsForClass, previewBuffsForClass, applyPreviewBuffs } from '../skills/preview-275';
@@ -35,7 +43,7 @@ export interface DefForCalcModel {
   finalSoftDef: number;
 }
 
-export interface AtkSkillModel {
+export interface AtkSkillModel extends StackLimits {
   preview?: boolean;
   previewVersion?: string;
   previewDescription?: string;
@@ -56,7 +64,9 @@ export interface AtkSkillModel {
   cd: number | ((skillLevel: number) => number);
   levelList?: { label: string; value: any; }[];
   formula: (input: AtkSkillFormulaInput) => number;
-  /** Adjust this skill's final hit chance, without changing basic attacks. */
+  /** Adjust this skill's hit rate, without changing basic attacks. `accuracy` is the raw,
+   *  uncapped `100 + HIT − (HIT for 100%)`; the engine caps the result to 5..100 and rolls
+   *  perfect hit afterwards, as rAthena does. */
   accuracy?: (input: AtkSkillFormulaInput & { accuracy: number }) => number;
   /** Flat skill damage added after the ATK ratio, before defenses and skill bonuses. */
   flatDamage?: (input: AtkSkillFormulaInput) => number;
@@ -73,9 +83,18 @@ export interface AtkSkillModel {
       propertyMultiplier: number;
     } & DefForCalcModel,
   ) => number;
+  /** What the skill's own packet is called when a `part2` splits the damage in two —
+   *  Colisão Astral's `Asteroide` against its `Meteoritos`. A catalog key rather than a
+   *  word, because the reader picks the language: each entry carries what the client's
+   *  own description calls that packet in pt-BR, Spanish and English. Without one the
+   *  breakdown falls back to the skill's name. */
+  part1LabelKey?: TextKey;
   part2?: {
     damageRepeat?: number | ((input: AtkSkillFormulaInput) => number);
-    label: string;
+    /** What the client calls this packet, as a catalog key — see `part1LabelKey`. A
+     *  rebalance patch that leaves it out inherits the one the job file gives, see
+     *  resolveRebalancedSkill. */
+    labelKey?: TextKey;
     /** Omitted when the additional packet inherits the main attack's element. */
     element?: ElementType;
     isIncludeMain: boolean;
@@ -88,9 +107,6 @@ export interface AtkSkillModel {
   finalDmgFormula?: (input: AtkSkillFormulaInput & { damage: number; }) => number;
   /** Explains a finalDmgFormula adjustment in the damage graph when the skill has one. */
   finalDmgCalc?: (input: AtkSkillFormulaInput & { damageBefore: number; damageAfter: number }) => DamageFormulaCalc;
-  maxStack?: number;
-  minStack?: number;
-  defaultStack?: number;
   canCri?: boolean | ((input: AtkSkillFormulaInput) => boolean);
   baseCri?: number;
   forceCri?: boolean;
@@ -103,10 +119,24 @@ export interface AtkSkillModel {
    */
   criDmgPercentage?: number;
   /**
+   * How many packets one cast *prints*, when the ratio still lands only once: the cast
+   * deals `formula()` in total and the client splits it N ways. Damage is unchanged by
+   * it — it only floors each packet (see `applyAuraReduction`) and feeds the display.
+   *
    * Will be round down
    */
   hit?: number;
   hitByLevel?: (skillLevel: number) => number;
+  /**
+   * How many times one cast *applies* the ratio: the cast deals `formula()` × N. This is
+   * the "por esfera" / "× N cristais" shape, and the per-second tick of a field.
+   *
+   * Choosing between this and {@link hit} is the whole difference between a skill that
+   * deals its table figure and one that deals N times it, and a client table printing a
+   * single ATQM column does not settle it on its own — bROWiki writes Zero Absoluto's as
+   * "700% × 5 cristais" where the client prints only 700%. Settle it against a recorded
+   * or measured in-game number, as Warlock.jack-frost-hits.spec.ts does.
+   */
   totalHit?: number | ((parmas: AtkSkillFormulaInput) => number);
   /** Apply defenses to each packet before aggregating multipart casts. */
   damageRepeat?: number | ((input: AtkSkillFormulaInput) => number);
@@ -115,6 +145,23 @@ export interface AtkSkillModel {
   isMelee?: boolean | ((weaponType: WeaponTypeName, input?: AtkSkillFormulaInput) => boolean);
   /** No published timing data: damage per use is available, DPS is not. */
   timingUnknown?: boolean;
+  /**
+   * The skill is not held back by VelAtq: its own pós-conjuração paces it, and the
+   * attack motion never gets a say. Off by default, because the cap is right for almost
+   * every skill — set it only where a report says the skill spams past the ASPD floor.
+   *
+   * Read in two places that have to agree: `damage-calculator.ts`'s single-skill DPS and
+   * `rotation-schedule.ts`'s start-to-start floor.
+   */
+  ignoreAspdFloor?: boolean;
+  /**
+   * A skill that belongs in a rotation but deals no damage — Esconderijo, Infiltrar.
+   * It is here, among the attack skills, because the rotation needs exactly what an
+   * `AtkSkillModel` carries: the client's fct/vct/acd/cd, a level list and a `value` the
+   * share token already speaks. What it must not do is show up in the single-skill
+   * "Resumo de Batalha (antigo)" picker, which asks "how much does this skill hit for".
+   */
+  isUtility?: boolean;
   isDevMode?: boolean;
   isIgnoreDef?: boolean | ((parmas: AtkSkillFormulaInput) => boolean);
   isIgnoreSDef?: boolean | ((parmas: AtkSkillFormulaInput) => boolean);
@@ -149,6 +196,8 @@ export interface SkillModel {
   bonus?: any;
   /** ragassets skill-icon id shown next to this option in the dropdown (optional). */
   icon?: number;
+  /** i18n key for an option that names something other than a level (a toxin); `label` is its pt-BR text. */
+  labelKey?: string;
 }
 
 export interface ActiveSkillModel {
@@ -159,6 +208,9 @@ export interface ActiveSkillModel {
   isMasteryAtk?: boolean;
   inputType: 'dropdown' | 'selectButton';
   label: string;
+  /** i18n key for a control that names a part of a skill rather than the skill itself, so the
+   *  client skill name is not laid over it ("Toxina aplicada" under Aplicar Toxina). */
+  labelKey?: string;
   isDebuff?: boolean;
   name: SKILL_NAME;
   dropdown: SkillModel[];
@@ -182,6 +234,8 @@ export interface AspdInput {
   isEquipShield?: boolean;
   aspd: number;
   aspdPercent: number;
+  /** A Vel.Atq that replaces the computed one outright; 0 means "nobody is replacing it". */
+  aspdFixed?: number;
   totalAgi: number;
   totalDex: number;
   potionAspds: number[];
@@ -332,18 +386,42 @@ export abstract class CharacterBase {
     return this._initialTraitPoint;
   }
 
+  /** The played job's own caps (see `_job-tier.ts`); no row means the 3rd/4th-job defaults. */
+  private get tierCaps() { return JOB_TIER_CAPS[this.className]; }
+
   get minMaxLevelCap() {
+    const caps = this.tierCaps;
+
     return {
-      minMaxLevel: this.minMaxLevel,
-      maxJob: this.maxJob,
+      minMaxLevel: caps?.minMaxLevel ?? this.minMaxLevel,
+      maxJob: caps?.maxJobLevel ?? this.maxJob,
     };
   }
 
-  get maxBaseStat() { return 130; }
+  /**
+   * The 275/60 caps when this class takes part in kRO's level expansion, `null` when it
+   * does not.
+   *
+   * Membership is read from the class's own live caps instead of a second list of class
+   * names: the expansion raised the fourth-job 250/50, so a class running exactly those
+   * caps is exactly a class the expansion covers. A third job stays at 200, a pre-third at
+   * 99, and neither answers here — which also means a new fourth job needs no edit.
+   */
+  get previewLevelCap(): { minMaxLevel: [number, number]; maxJob: number } | null {
+    const { minMaxLevel, maxJob } = this.minMaxLevelCap;
+    const isFourthJobCap =
+      minMaxLevel[0] === JOB_4_MIN_MAX_LEVEL[0] &&
+      minMaxLevel[1] === JOB_4_MIN_MAX_LEVEL[1] &&
+      maxJob === JOB_4_MAX_JOB_LEVEL;
 
-  get maxAspd() { return ASPD_CAP; }
+    return isFourthJobCap ? { minMaxLevel: JOB_4_PREVIEW_MIN_MAX_LEVEL, maxJob: JOB_4_PREVIEW_MAX_JOB_LEVEL } : null;
+  }
 
-  get excludedJobLevels(): number[] { return [66, 67, 68, 69]; }
+  get maxBaseStat() { return this.tierCaps?.maxBaseStat ?? 130; }
+
+  get maxAspd() { return this.tierCaps?.maxAspd ?? ASPD_CAP; }
+
+  get excludedJobLevels(): number[] { return this.tierCaps?.excludedJobLevels ?? [66, 67, 68, 69]; }
 
   /** Older positional saves may precede newly appended class controls. */
   matchesSavedSkillCount(kind: 'active' | 'passive', count: number | undefined): boolean {
@@ -449,28 +527,6 @@ export abstract class CharacterBase {
     return AspdTable[this.className]?.[`left-${weaponSubType}`] || 0;
   }
 
-  protected getDynimicBonusFromSkill(prefix: string): Record<string, number> {
-    const totalBonus = {};
-    const addBonus = (key: string, val: number) => {
-      if (totalBonus[key]) {
-        totalBonus[key] += val;
-      } else {
-        totalBonus[key] = val;
-      }
-    };
-
-    for (const bonus of [...this.passiveBonus.values(), ...this.activeBonus.values()]) {
-      for (const [attr, val] of Object.entries(bonus)) {
-        if (attr.startsWith(prefix)) {
-          const actualAttr = attr.replace(prefix, '');
-          addBonus(actualAttr, val);
-        }
-      }
-    }
-
-    return totalBonus;
-  }
-
   protected getMasteryAtkByMonsterRace(race: string) {
     const allBonus = { ...(this.bonuses?.masteryAtks || {}), ...(this.bonuses?.equipAtks || {}) };
 
@@ -522,7 +578,7 @@ export abstract class CharacterBase {
   }
 
   calcAspd(a: AspdInput): number {
-    const { weapon, weapon2, isEquipShield, aspd, aspdPercent, totalAgi, totalDex, potionAspds, skillAspd } = a;
+    const { weapon, weapon2, isEquipShield, aspd, aspdPercent, aspdFixed = 0, totalAgi, totalDex, potionAspds, skillAspd } = a;
     const aspdByPotion = potionAspds.reduce((total, potionAspd) => total + (AspdPotionFixBonus.get(potionAspd) || 0), 0);
 
     const isAllowShield = weapon.isAllowShield();
@@ -544,7 +600,12 @@ export abstract class CharacterBase {
     // card at all (tracker n6vaoExfL7IRa7yRsDWb). Above the ceiling the bonus is simply
     // worth nothing, which is what the clamp says.
     const equip = Math.floor(Math.max(0, 195 - baseAspd2) * (aspdPercent * 0.01));
-    const final = Math.min(baseAspd2 + equip + aspd, this.maxAspd);
+    // Superestimular is the one skill that *replaces* Vel.Atq instead of adding to it, so it
+    // takes the place of the whole base+equip+flat sum rather than joining it. The class
+    // ceiling still applies — rAthena caps the fixed value by `pc_maxaspd` too — which is why
+    // the skill reads as a downgrade on a build already parked at the cap.
+    const computed = aspdFixed > 0 ? aspdFixed : baseAspd2 + equip + aspd;
+    const final = Math.min(computed, this.maxAspd);
 
     // console.log({
     //   weapon,
@@ -664,6 +725,22 @@ export abstract class CharacterBase {
   protected clearSupersededBonusSource(params: AdditionalBonusInput, sourceName: string, attr: string): void {
     const source = params.bonusSources?.[sourceName];
     if (source && source[attr]) source[attr] = 0;
+  }
+
+  /**
+   * The other half of that problem, for a bonus this method *adds* rather than cancels.
+   *
+   * A buff whose value depends on the build (a level-scaled DEF, say) carries no static
+   * dropdown `bonus`, so the summation that fills `totalEquipStatus` never saw it and the
+   * modal behind the figure cannot name it. Declaring it in `bonusSources` instead would
+   * make the next pass sum it a second time — that map is the live `equipAtkSkillBonus`.
+   *
+   * So it goes in a map that is merged into the summary and never summed, which
+   * `prepareAllItemBonus` rebuilds per pass. Pair it with the `totalBonus[attr] += ...`
+   * it describes; the two numbers are written in one place so they cannot drift.
+   */
+  protected attributeDisplayBonus(params: AdditionalBonusInput, sourceName: string, bonus: Record<string, number>): void {
+    if (params.displaySources) params.displaySources[sourceName] = bonus;
   }
 
   protected inheritSkills(params: { atkSkillList: AtkSkillModel[]; activeSkillList: ActiveSkillModel[]; passiveSkillList: ActiveSkillModel[]; classNames: ClassName[]; }) {

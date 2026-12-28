@@ -105,25 +105,21 @@
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .calc-section-heading > span{
   flex: 0 0 auto;
 }
+/* The two sections take the panel's full width, one above the other, and each one splits
+   its own contents into columns instead — the attack-speed pair side by side, the six
+   stats two across. `auto-fit` is what drops them back to a single column on a phone,
+   where the panel is roughly one of these columns wide. */
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-side{
   display: grid;
   grid-column: 1;
   grid-row: 1;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.875rem;
   min-width: 0;
   margin-bottom: 0.25rem;
 }
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-side .calc-panel-section{
   margin-bottom: 0;
-}
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-aspd{
-  grid-column: 1;
-  grid-row: 1;
-}
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-food{
-  grid-column: 2;
-  grid-row: 1;
 }
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-stack{
   grid-column: 1;
@@ -133,7 +129,8 @@
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-create{ order: 2; flex: 0 0 auto; width: max-content; text-transform: none; letter-spacing: normal; }
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-aspd-grid{
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  align-items: start;
   gap: 0.75rem;
 }
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .calc-field-label{
@@ -146,17 +143,14 @@
   color: var(--text-color);
   font-weight: 600;
 }
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-food-field{
-  margin-bottom: 4px;
-}
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-food-field:last-child{
-  margin-bottom: 0;
-}
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-food-field .joined_caption{
-  flex: 0 0 44px;
-  justify-content: center;
-  padding: 0 0.4rem;
-  font-size: 11px;
+/* A stat holds two foods that stack (the stick and the dish), so each one is a caption
+   with its foods listed under it, exactly like "Efeitos adicionais" above — the listbox
+   itself is already styled by the `.consumable` rules below. */
+:is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-food-grid{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  align-items: start;
+  gap: 0.75rem 0.875rem;
 }
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .consumable-picker-field{
   width: 100%;
@@ -442,9 +436,12 @@
   font-size: 11px;
   text-decoration: none;
 }
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .item-description-links a:hover{
+@media (hover: hover){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .item-description-links a:hover{
   text-decoration: underline;
-}
+}}
+@media (hover: none){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .item-description-links a:active{
+  text-decoration: underline;
+}}
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .item-description-bonuses{
   padding: 0.75rem;
 }
@@ -478,9 +475,12 @@
   text-decoration: none;
   cursor: pointer;
 }
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) a.skill_link:hover{
+@media (hover: hover){:is(app-ro-calculator, .ui-scope-app-ro-calculator) a.skill_link:hover{
   text-decoration: underline;
-}
+}}
+@media (hover: none){:is(app-ro-calculator, .ui-scope-app-ro-calculator) a.skill_link:active{
+  text-decoration: underline;
+}}
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .summary_stat_atk{
 
   background-color: var(--stat-chip-bg, #121212);
@@ -643,12 +643,6 @@
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .auto-cast-shared-block{
   margin-bottom: 14px;
 }
-@media (max-width: 768px){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .hud-selectors-row{
-    flex-direction: column;
-    gap: 8px;
-  }
-
-}
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .dropdown_monster_group_label{
   background-color: var(--green-900);
   color: white;
@@ -669,9 +663,12 @@
   text-decoration: underline dotted transparent;
   transition: text-decoration-color 0.12s ease;
 }
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .bonus_clickable:hover{
+@media (hover: hover){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .bonus_clickable:hover{
   text-decoration: underline dotted currentColor;
-}
+}}
+@media (hover: none){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .bonus_clickable:active{
+  text-decoration: underline dotted currentColor;
+}}
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .bonus_breakdown_list{
   list-style: none;
   margin: 0;
@@ -720,9 +717,12 @@
   color: var(--primary-color);
   text-decoration: none;
 }
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .bonus_breakdown_calc_link:hover{
+@media (hover: hover){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .bonus_breakdown_calc_link:hover{
   text-decoration: underline;
-}
+}}
+@media (hover: none){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .bonus_breakdown_calc_link:active{
+  text-decoration: underline;
+}}
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .bonus_breakdown_calc_link .ui-icon{
   font-size: 0.7rem;
 }
@@ -744,9 +744,12 @@
   display: inline-flex;
   align-items: center;
 }
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .monster_id_link:hover{
+@media (hover: hover){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .monster_id_link:hover{
   text-decoration: underline;
-}
+}}
+@media (hover: none){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .monster_id_link:active{
+  text-decoration: underline;
+}}
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .img_monster{
 
 
@@ -1061,13 +1064,16 @@
 
 }
  app-ro-calculator .ui-accordion-tab .ui-highlight > button,
- .ui-scope-app-ro-calculator .ui-accordion-tab .ui-highlight > button,
- app-ro-calculator .ui-accordion-tab .ui-accordion-header :hover,
- .ui-scope-app-ro-calculator .ui-accordion-tab .ui-accordion-header :hover{
+ .ui-scope-app-ro-calculator .ui-accordion-tab .ui-highlight > button{
   color: var(--primary-color-text) !important;
   background: var(--primary-color) !important;
 
 }
+@media (hover: hover){ app-ro-calculator .ui-accordion-tab .ui-accordion-header :hover,
+ .ui-scope-app-ro-calculator .ui-accordion-tab .ui-accordion-header :hover{
+  color: var(--primary-color-text);
+  background: var(--primary-color);
+}}
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .job_img{
   width: 25px;
   height: 25px;
@@ -1088,9 +1094,12 @@
   cursor: pointer;
   transition: border-color 0.15s, background-color 0.15s;
 }
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .replay-dropzone:hover{
+@media (hover: hover){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .replay-dropzone:hover{
   border-color: var(--primary-color);
-}
+}}
+@media (hover: none){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .replay-dropzone:active{
+  border-color: var(--primary-color);
+}}
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .replay-dropzone.dragover{
   border-color: var(--primary-color);
   background-color: var(--surface-100);
@@ -1511,9 +1520,12 @@
   white-space: nowrap;
   cursor: pointer;
 }
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .stats_compare_toggle:hover:not(:disabled){
+@media (hover: hover){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .stats_compare_toggle:hover:not(:disabled){
   color: #fdd87d;
-}
+}}
+@media (hover: none){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .stats_compare_toggle:active:not(:disabled){
+  color: #fdd87d;
+}}
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .stats_compare_toggle--on{
   padding: 0 6px;
   border-color: rgb(253 216 125 / 55%);
@@ -1677,13 +1689,30 @@
 :is(app-ro-calculator, .ui-scope-app-ro-calculator) .auto-cast-beta-actions .ui-button{
   white-space: nowrap;
 }
-@media (max-width: 1100px){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .auto-cast-beta-alert{
-    align-items: stretch;
-    flex-direction: column;
-  }
-:is(app-ro-calculator, .ui-scope-app-ro-calculator) .auto-cast-beta-actions{
-    flex-wrap: wrap;
-    margin-left: 0;
-  }
-
+/* The saved-sim card anchors its compare icon in the top-right corner, clear of the
+   paper-doll and of the Carregar / Excluir row the card already carries. */
+:is(app-ro-calculator, .ui-scope-app-ro-calculator) .sim_card{
+  position: relative;
+}
+:is(app-ro-calculator, .ui-scope-app-ro-calculator) .sim_compare{
+  position: absolute;
+  top: 0.2rem;
+  right: 0.2rem;
+  /* `.ui-icon` is `1em` square, so the tap-target padding has to sit outside that box. */
+  box-sizing: content-box;
+  padding: 0.3rem;
+  font-size: 1.1rem;
+  color: var(--text-color-secondary, rgba(255, 255, 255, 0.6));
+  cursor: pointer;
+}
+@media (hover: hover){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .sim_compare:not([aria-disabled="true"]):hover{
+  color: var(--primary-color);
+}}
+@media (hover: none){:is(app-ro-calculator, .ui-scope-app-ro-calculator) .sim_compare:not([aria-disabled="true"]):active{
+  color: var(--primary-color);
+}}
+/* Dimmed rather than `disabled`, which would take the tip that says why away with it. */
+:is(app-ro-calculator, .ui-scope-app-ro-calculator) .sim_compare[aria-disabled="true"]{
+  opacity: 0.35;
+  cursor: default;
 }

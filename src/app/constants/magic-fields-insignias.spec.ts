@@ -18,8 +18,9 @@ import { calcSkillAspd } from 'src/app/utils/calc-skill-aspd';
  *
  * The numbers are the client descriptions (ragassets skills.json), which bROWiki's seven
  * pages repeat. How each lands comes from rAthena's renewal code:
- * - a field is `ratio += 10/14/17/19/20` on the attacker's own element in battle_attr_fix;
- * - an Insígnia under the target is `ratio += 50` for the element it is weak to;
+ * - a field and an Insígnia under the target are where LATAM parts from rAthena, which adds
+ *   both to the elemental modifier (`ratio += 10/14/17/19/20` and `ratio += 50`). The field
+ *   multiplies that modifier, and the Insígnia is a ×1,5 of its own on the whole hit;
  * - Insígnia Nv3 is `skillratio += 25` on magic of its element;
  * - Insígnia do Vento Nv3 adds 50 to the delay rate of Wind magic.
  * Where rAthena and the client disagree (Vento Nv2, Água Nv3) the client wins.
@@ -31,6 +32,7 @@ const hpSpTable = JSON.parse(readFileSync('src/assets/demo/data/hp_sp_table.json
 
 const NEUTRAL_LV1 = '21077';
 const WATER_LV1 = '21078';
+const FIRE_LV1 = '21080';
 
 const buff = (name: string) => {
   const def = JobBuffs.find((b) => b.name === name);
@@ -111,7 +113,15 @@ describe('Terreno Mágico offers the three fields, one at a time', () => {
   });
 });
 
-describe('a field adds to the property modifier of its own element', () => {
+/**
+ * Measured on a Sky Emperor's Firmamento (5474, physical, Fogo) on Betelgeuse with Vulcão Nv3,
+ * Pólen and Cometa up: 1.116.938.816 (the recording is not in the repo). Over the engine that is
+ * 1,093 with 17 points in the sum, 0,996 with ×1,17 on the whole hit and 1,000 with ×1,17 on the
+ * part the element scales; what those count and lean on is in getPropertyMultiplier. The other
+ * levels, Dilúvio, Furacão, the magic hits and the resisting target below are read across from
+ * that one hit: the client gives their percentages, not how they combine.
+ */
+describe('a field multiplies the property modifier of its own element', () => {
   it.each([
     { field: 'Vulcão Nv 5', hits: FIRE_SKILL, misses: WATER_SKILL },
     { field: 'Dilúvio Nv 5', hits: WATER_SKILL, misses: WIND_SKILL },
@@ -122,24 +132,27 @@ describe('a field adds to the property modifier of its own element', () => {
     expect(simulate({ skill: hits }).skillPropertyMultiplier).toBe(1);
     expect(simulate({ skill: hits, buffs }).skillPropertyMultiplier).toBe(1.2);
     expect(simulate({ skill: misses, buffs }).skillPropertyMultiplier).toBe(1);
+    // Over Cometa a sum would give 1,7.
+    expect(simulate({ skill: hits, buffs: { ...buffs, 'Comet Amp': 'Sim' } }).skillPropertyMultiplier).toBe(1.8);
   });
 
-  it('adds points rather than scaling, as rAthena renewal does (a resisting target)', () => {
+  it('scales the table entry rather than adding points to it (a resisting target)', () => {
     const table = ElementMapper['Water 1'][ElementType.Fire];
     const fire = simulate({ skill: FIRE_SKILL, monster: WATER_LV1, buffs: { _Sage_Field: 'Vulcão Nv 5' } });
 
     expect(table).toBeLessThan(100);
-    expect(fire.skillPropertyMultiplier).toBeCloseTo((table + 20) / 100, 2);
+    expect(fire.skillPropertyMultiplier).toBeCloseTo(table * 1.2 / 100, 4);
   });
 
   it('pays the level step: Vulcão Nv1 is +10%', () => {
     expect(simulate({ skill: FIRE_SKILL, buffs: { _Sage_Field: 'Vulcão Nv 1' } }).skillPropertyMultiplier).toBe(1.1);
   });
 
-  it('stacks with a target debuff on the same modifier (Pólen)', () => {
-    const r = simulate({ skill: FIRE_SKILL, buffs: { _Sage_Field: 'Vulcão Nv 5', Pollen: 'Sim' } });
+  it('multiplies the sum the target debuffs make: ×1,17 over Pólen and Cometa', () => {
+    const debuffs = { Pollen: 'Sim', 'Comet Amp': 'Sim' };
 
-    expect(r.skillPropertyMultiplier).toBe(2.2);
+    expect(simulate({ skill: FIRE_SKILL, buffs: debuffs }).skillPropertyMultiplier).toBe(2.5);
+    expect(simulate({ skill: FIRE_SKILL, buffs: { ...debuffs, _Sage_Field: 'Vulcão Nv 3' } }).skillPropertyMultiplier).toBe(2.925);
   });
 
   it('puts the side effects in the totals', () => {
@@ -153,7 +166,15 @@ describe('a field adds to the property modifier of its own element', () => {
   });
 });
 
-describe('an Insígnia under the target: +50% from the element it is weak to', () => {
+/**
+ * "Qualquer alvo na área receberá 50% a mais de dano físico ou mágico". Measured on a Sky
+ * Emperor's Alvorada (5470, physical, Fogo) as an Insígnia da Terra Nv3 lands under the boss:
+ * 21.697.610 -> 32.546.416, ×1,50000 (the recording is not in the repo). As +50 on the elemental
+ * modifier it would be worth under ×1,20 there, because Pólen and Cometa already sit in that sum
+ * and the status ATK stays out of it. The other three and the magic side below are the client's
+ * text, which is the same for all four.
+ */
+describe('an Insígnia under the target: ×1,5 on the whole hit of the element it is weak to', () => {
   it('offers four independent debuffs', () => {
     for (let i = 1; i <= 4; i++) {
       expect(buff(`_Sorcerer_Insignia_Target_${i}`)).toMatchObject({ isDebuff: true });
@@ -168,30 +189,50 @@ describe('an Insígnia under the target: +50% from the element it is weak to', (
   ])('Insígnia $index', ({ index, hits, misses }) => {
     const buffs = { [`_Sorcerer_Insignia_Target_${index}`]: 'Sim' };
 
-    expect(simulate({ skill: hits, buffs }).skillPropertyMultiplier).toBe(1.5);
-    expect(simulate({ skill: misses, buffs }).skillPropertyMultiplier).toBe(1);
+    expect(simulate({ skill: hits, buffs }).max / simulate({ skill: hits }).max).toBeCloseTo(1.5, 3);
+    expect(simulate({ skill: hits, buffs }).skillPropertyMultiplier).toBe(1);
+    expect(simulate({ skill: misses, buffs }).max).toBe(simulate({ skill: misses }).max);
   });
 
-  it('stacks with a field of the same element', () => {
-    const buffs = { _Sorcerer_Insignia_Target_1: 'Sim', _Sage_Field: 'Dilúvio Nv 5' };
+  it('multiplies a field of the same element instead of joining its sum', () => {
+    const field = { _Sage_Field: 'Dilúvio Nv 5' };
+    const both = simulate({ skill: WATER_SKILL, buffs: { ...field, _Sorcerer_Insignia_Target_1: 'Sim' } });
 
-    expect(simulate({ skill: WATER_SKILL, buffs }).skillPropertyMultiplier).toBe(1.7);
+    expect(both.skillPropertyMultiplier).toBe(1.2);
+    expect(both.max / simulate({ skill: WATER_SKILL, buffs: field }).max).toBeCloseTo(1.5, 3);
   });
 
   it('allows all four target debuffs at once', () => {
     const buffs = Object.fromEntries([1, 2, 3, 4].map((i) => {
       const name = `_Sorcerer_Insignia_Target_${i}`;
-      return [name, buff(name).dropdown[1].label];
+      return [name, buff(name).dropdown.find((option) => option.isUse).label];
     }));
+    // Each skill meets the one Insígnia of its element, and pays ×1,5 once.
     for (const skill of [WATER_SKILL, WIND_SKILL, EARTH_SKILL, FIRE_SKILL]) {
-      expect(simulate({ skill, buffs }).skillPropertyMultiplier).toBe(1.5);
+      expect(simulate({ skill, buffs }).max / simulate({ skill }).max).toBeCloseTo(1.5, 3);
     }
   });
 
-  it('shows both in the element table column, next to the other resist reductions', () => {
+  it('is left out of the resist-reduction column, as a field is: it only holds what the elemental sum adds', () => {
     const row = buildElementTable({ fireInsigniaOnTarget: 50, deluge: 20, bitterCold: 15 }).find((r) => r.name === 'Water');
 
-    expect(row.elementResistReduction).toBe(85);
+    expect(row.elementResistReduction).toBe(15);
+  });
+});
+
+describe('Cometa under a magic hit joins the elemental sum too', () => {
+  it('is worth ×1,25 over Pólen on Fogo, and ×1,50 on an element Pólen does not touch', () => {
+    const pollen = { Pollen: 'Sim' };
+    const over = (skill: string) =>
+      simulate({ skill, buffs: { ...pollen, 'Comet Amp': 'Sim' } }).max / simulate({ skill, buffs: pollen }).max;
+
+    expect(over(FIRE_SKILL)).toBeCloseTo(1.25, 2);
+    expect(over(WATER_SKILL)).toBeCloseTo(1.5, 2);
+  });
+
+  it('keeps the half point of an uneven table entry', () => {
+    expect(ElementMapper['Fire 1'][ElementType.Fire]).toBe(25);
+    expect(simulate({ skill: FIRE_SKILL, monster: FIRE_LV1, buffs: { 'Comet Amp': 'Sim' } }).skillPropertyMultiplier).toBe(0.375);
   });
 });
 
@@ -223,8 +264,13 @@ describe('Insígnia on the caster, Nv2 and Nv3', () => {
       const cls = new ArchMage();
       cls.setLearnSkills({ activeSkillIds: cls.activeSkills.map(() => 0), passiveSkillIds: cls.passiveSkills.map(() => 0) });
       cls.getSkillBonusAndName();
-      const skill = cls.atkSkills.find((s) => s.name === 'Rock Down') as AtkSkillModel;
-      const ratio = skill.formula({ skillLevel: 5, model: { level: 250 }, status: { totalSpl: 100 } } as any);
+      // The baseline catalog, so the ratio matches what `simulate` actually pays.
+      const skill = cls.getAtkSkills().find((s) => s.name === 'Rock Down') as AtkSkillModel;
+      // The baseline formula reads Potencializar Magia, which `simulate` leaves unlearned.
+      const ratio = skill.formula({
+        skillLevel: 5, model: { level: 250 }, status: { totalSpl: 100 },
+        skills: { activeLevel: () => 0, isActive: () => false, learnedLevel: () => 0 },
+      } as any);
 
       const plain = simulate({ skill: EARTH_SKILL }).max;
       const insignia = simulate({ skill: EARTH_SKILL, buffs }).max;

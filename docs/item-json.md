@@ -145,6 +145,12 @@ já está por vir e as pessoas querem montar a build antes do lançamento:
   `latam-items.json` e `src/app/api-services/pre-release-items.spec.ts` **falha** listando
   os ids afetados. Esse é o gatilho para voltar aqui, apagar o `preRelease`, devolver
   `description` para `""` e deixar o overlay pt-BR assumir.
+- **Ao marcar uma leva inteira**, confira também que todo encanto oferecido por uma peça de
+  prévia está visível: um registro que existe mas continua escondido deixa um buraco no
+  meio da escada do dropdown. `src/app/api-services/roadmap-2027-preview.spec.ts` guarda
+  essa invariante nos dois sentidos (nenhum buraco na prévia, nenhuma opção nova em item já
+  lançado). O catálogo de quais levas estão em prévia está em
+  [roadmap-2027-preview.md](roadmap-2027-preview.md).
 
 ---
 
@@ -189,8 +195,13 @@ esteja equipado; passando, sobra `50` (valor fixo).
 - `skillLevelMode: "highest-learned"` usa o maior entre esse valor e o nível aprendido.
 - `skillLevelMode: "learned-only"` usa exatamente o nível aprendido; sem a perícia, a
   fonte não aparece. Use-o para "no mesmo nível aprendido", não para "ou no maior nível".
-- `trigger` aceita `physical-attack`, `physical-hit`, `melee-physical-hit` ou
-  `ranged-physical-hit`.
+- `trigger` aceita `physical-attack`, `physical-hit`, `melee-physical-attack`,
+  `melee-physical-hit`, `ranged-physical-hit`, `magic-attack` ou `skill-use`.
+- `skill-use` é a cláusula "Ao usar [X] autoconjura [Y]": dispara no uso de uma habilidade
+  específica, e não numa rolagem por ataque. `triggerSkillId` diz qual é essa habilidade e
+  é obrigatório nesse gatilho (proibido nos outros). A fonte só aparece enquanto `[X]` for
+  a habilidade selecionada — nas outras ela fica listada como indisponível, dizendo qual
+  selecionar — e é cobrada uma vez por uso de `[X]`, dentro do teto da Vel.Atq.
 - Cada objeto representa uma ativação independente. Efeitos de rolagem compartilhada ou
   escolha entre várias magias só entram quando essa semântica estiver implementada.
 
@@ -216,6 +227,13 @@ identifica o gatilho e `durationSeconds` informa a duração. Por exemplo, o Bon
 Maratonista Xamânico usa `activationSkillId: 469` (Esma), `minimumRefine: 11`,
 `chance: 100`, `durationSeconds: 10` e `bonus: {"2602": 30, "2604": 30}`. O bônus
 só entra no cálculo enquanto o efeito estiver selecionado; isso não autoconjura Esma.
+
+Para uma cláusula de Conjunto cujo refino exigido é o da **arma**, e não o do item que
+carrega o efeito (`minimumRefine`), use `minimumWeaponRefine`. O Colar Consagrado:
+Amizade (491112) usa os dois: `activationSkillId: 5353` (Atirar Rosas),
+`requiredEquippedItemIds` com as duas armas Vivatus Fides e `minimumWeaponRefine: 10`.
+O `activationSkillId` apenas rotula o gatilho; o efeito continua disponível em **Efeitos**
+qualquer que seja a rotação, porque o jogador conjura a habilidade e o estado dura depois dela.
 
 `enable_skill__48` habilita Ataque Duplo e integra seu golpe adicional à simulação de
 ataques básicos, usando o maior nível entre o concedido e o aprendido. O golpe extra
@@ -245,7 +263,7 @@ Categorias principais:
 | Avançados            | `pAtk` `sMatk` `cRate` `hplus` `range` |
 | Dano por raça        | `p_race_<raça>` (físico) · `m_race_<raça>` (mágico) |
 | Dano por tamanho     | `p_size_<s\|m\|l>` |
-| Dano por elemento    | `p_element_<e>` · `m_element_<e>` · `m_my_element_<e>` |
+| Dano por elemento    | `p_element_<e>` · `m_element_<e>` · `m_my_element_<e>` — a redação decide a chave: `contra (oponentes de\|as propriedades) X` é a propriedade do **alvo** (`*_element_`, só rende contra monstro daquela propriedade); `de propriedade X` pelada é a propriedade do **atacante** (`m_my_element_`, rende contra qualquer alvo). Guardar uma na via da outra deixa o bônus sem efeito sem quebrar nada (ver `own-element-magic-bonus-key.spec.ts`) |
 | Penetração           | `p_pene_race_<raça>` · `m_pene_race_<raça>` |
 | Dano vs. classe      | `p_class_all` |
 | Dano vs. monstro     | `dmg__<aegisDoMonstro>` |
@@ -364,7 +382,7 @@ Formas que o valor de uma entrada pode assumir (depois que as condições passam
 | `"Y(texto)"`               | Valor fixo `Y`; o texto entre parênteses é só anotação (ignorado). | `"50(90 seg)"` → 50 |
 | `"<status>:N---Y"`         | Por ponto de status: `floor(status / N) · Y`. `<status>` ∈ `level jobLevel str int dex agi vit luk`. | `"dex:10---1"` |
 | `"<status>:N===Y"`         | `+Y` se `model[status] ≥ N`. | `"str:80===10"` |
-| `"level:N(min-max)---Y"`   | A cada `N` níveis dentro da faixa: escala por `(min(max, nível) − min + 1)`. Também `jobLevel:N(min-max)---Y`, sobre o nível de classe. | `"level:1(1-125)---1"`, `"jobLevel:5(1-30)----1"` |
+| `"level:N(min-max)---Y"`   | A cada `N` níveis dentro da faixa: escala por `(min(max, nível) − min + 1)`. Também `jobLevel:N(min-max)---Y`, sobre o nível de classe, e `<status>:N(min-max)---Y` (`str int dex agi vit luk`), sobre o atributo base. | `"level:1(1-125)---1"`, `"jobLevel:5(1-30)----1"`, `"str:10(1-50)----5"` |
 | `"SUM[a,b==N]---Y"`        | `floor((soma dos status a,b) / N) · Y`. | `"SUM[str,luk==80]---6"` |
 | `"REFINE[slot==N]---Y"`    | `floor((refino somado dos slots) / N) · Y`. | `"REFINE[boot==1]---2"` |
 | `"REFINE[slot==N(C)]---Y"` | Como acima, mas o refino somado é **limitado a C** — para conjuntos do tipo "a cada refino de cada peça do conjunto (**até o +C**)". | `"REFINE[shadowWeapon,shadowArmor==1(30)]---1"` |
@@ -446,6 +464,18 @@ Quando o parceiro tem reedição, liste todas as gerações no mesmo grupo `||`:
 ```jsonc
 "melee": ["3", "EQUIP_ID[310328||1000378&&310329||1000379]===6"]
 ```
+
+### O `name` depende do idioma; o `enName`, não
+
+Desde que os nomes de item passaram a seguir o idioma escolhido, `name` é o nome **na
+língua de quem está lendo**: o espanhol e o inglês vêm das tabelas do próprio cliente
+(`latam-items-es.json` / `latam-items-en.json`) e entram como uma camada sobre o
+`items-core`. O casamento por nome continua lendo `enName ?? name`, e a camada **fixa**
+em `enName` o nome que o registro mostrava antes de ser traduzido — justamente para que
+uma cláusula por nome case igual nos três idiomas.
+
+Na prática isso reforça o aviso abaixo: uma cláusula `EQUIP[<nome>]` só não quebra em
+espanhol porque esse `enName` é preservado à mão. Prefira o id.
 
 > ⚠️ `EQUIP[<nome>]` é **legado** e não deve entrar em registro novo (§ tabela de
 > condições). A família de Pedras de Encantar Visual (subtipos 71‑76) foi migrada por

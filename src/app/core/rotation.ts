@@ -31,6 +31,42 @@ export const MAX_ROTATION_LENGTH = 20;
 export const isBasicAttack = (value: string): boolean => value === BASIC_ATTACK_VALUE;
 
 /**
+ * The two halves of an entry, for the callers that need the skill apart from the level —
+ * the row's level picker, and the per-level bound of its accumulation counter.
+ *
+ * An entry carrying no `==<level>` (ataque básico, or a token from an older build) keeps
+ * the whole string as its name and an empty level, which every caller already reads as
+ * "no level". This is the only parser of the format: a second one drifts from the module
+ * that defines it, and the engine resolves a stored value by exact string.
+ */
+export const splitSkillValue = (value: string): { name: string; level: string } => {
+  const [, name, level] = value?.match(/(.+)==(\d+)/) ?? [];
+
+  return { name: name ?? value ?? '', level: level ?? '' };
+};
+
+/**
+ * A shape with just the two fields the default-skill rule reads, declared structurally
+ * for the same reason {@link RotationSkillOption} is.
+ */
+export interface OffensiveSkillOption {
+  value?: string;
+  isUtility?: boolean;
+}
+
+/** Utilitárias (Esconderijo, Infiltrar) ocupam uma ação do ciclo e não batem em nada. */
+export const isOffensiveSkill = (skill: OffensiveSkillOption): boolean => !skill?.isUtility;
+
+/**
+ * A habilidade que vale quando o jogador não escolheu nenhuma: a primeira que causa dano.
+ * O seletor antigo pergunta quanto a habilidade bate, então uma utilitária no topo do
+ * catálogo — Esconderijo é a primeira de toda a linha do Gatuno — não serve de padrão.
+ * O `??` é para a classe que só tem utilitárias: melhor alguma coisa do que `undefined`.
+ */
+export const defaultAtkSkill = (atkSkills: OffensiveSkillOption[]): string | undefined =>
+  ((atkSkills ?? []).find(isOffensiveSkill) ?? (atkSkills ?? [])[0])?.value;
+
+/**
  * The skill `selectedAtkSkill` mirrors: the first entry that is an actual skill.
  * An all-basic rotation has none, and callers keep the previous value — the engine
  * always needs some valid skill string to solve against.
@@ -47,6 +83,23 @@ export interface RotationSkillOption {
   value?: string;
   values?: string[];
   levelList?: { value?: string }[];
+}
+
+/**
+ * The catalog entry a rotation value belongs to, resolved the three ways
+ * {@link pruneRotationForClass} and `setDefaultSkill` already resolve one: the skill's own
+ * `value`, its `values[]` aliases and each `levelList[].value`.
+ *
+ * Never by the name in front of `==`. The two halves of this module's opening note meet
+ * here: an entry's `name` is the engine's key and several entries can share it, told apart
+ * only by `value` — `"Meteor Storm Buster (Explosão)==10"` belongs to an entry whose `name`
+ * is plain `"Meteor Storm Buster"`. A by-name lookup finds nothing for those, and finding
+ * nothing is indistinguishable from "this skill has no counter", which is how the
+ * Hiperaprendiz's explosion row silently dropped every Acertos the player picked.
+ */
+export function findRotationSkill<T extends RotationSkillOption>(atkSkills: T[] | undefined, value: string): T | undefined {
+  return (atkSkills ?? []).find((skill) =>
+    skill?.value === value || skill?.values?.includes(value) || skill?.levelList?.some((level) => level?.value === value));
 }
 
 /**

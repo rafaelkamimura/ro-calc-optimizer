@@ -82,6 +82,45 @@ export const WEAPON_TYPE_LABEL_PT_BR: Record<WeaponTypeName, string> = {
   gun: 'Arma de fogo', shuriken: 'Shuriken',
 };
 
+/**
+ * Every weapon type name: the gated-bonus parser below, and the Custom Item Studio's
+ * `weaponType` visual condition, both test membership against it.
+ *
+ * `gun` covers five subtypes, so a key gated on `gun_` applies to all of them — which is
+ * what the client means when a skill says "armas de fogo".
+ */
+export const WEAPON_TYPE_NAMES = new Set<string>(Object.values(WeaponTypeNameMapBySubTypeId));
+
+/** A skill bonus that only counts while a given weapon type is equipped. */
+export interface WeaponGatedBonusKey {
+  /** The weapon the bonus needs. */
+  weaponType: WeaponTypeName;
+  /** The bonus key it becomes once the weapon matches, e.g. `cri`. */
+  attr: string;
+}
+
+/**
+ * Split a weapon-gated skill bonus key — `<weaponType>_<attr>`, as in Mace Mastery's
+ * `mace_cri` or Adrenalina Pura's `axe_hit` — into the weapon it needs and the bonus it
+ * grants. Returns null for every other key, so a plain `cri` or an ungated `weapon_left`
+ * passes through untouched.
+ *
+ * The prefix must be a weapon type name verbatim: `twohandMace_hit` reads as twohandMace,
+ * never as a `mace` key with junk in front of it, because the match is anchored at the
+ * start of the key.
+ */
+export const parseWeaponGatedBonusKey = (key: string): WeaponGatedBonusKey | null => {
+  const at = key.indexOf('_');
+  if (at <= 0) return null;
+
+  const weaponType = key.slice(0, at);
+  if (!WEAPON_TYPE_NAMES.has(weaponType)) return null;
+
+  const attr = key.slice(at + 1);
+
+  return attr ? { weaponType: weaponType as WeaponTypeName, attr } : null;
+};
+
 /** Equipment slots a skill can demand, beyond the weapon itself. */
 const GEAR_LABEL_PT_BR: Record<string, string> = { Shield: 'Escudo', Arrow: 'Flecha', Ammo: 'Munição' };
 
@@ -94,6 +133,27 @@ const GEAR_LABEL_PT_BR: Record<string, string> = { Shield: 'Escudo', Arrow: 'Fle
  * back untouched, so prose written in the class survives verbatim. The list reads as
  * alternatives, because `verifyItemFn` accepts any one of them.
  */
+/**
+ * The "Apenas com …" line of a skill, in the shape `verifyItemFn` wants: an empty string
+ * when the equipped weapon is one of them, the list of names when it is not — which
+ * `localizeRequirement` right below turns into the pt-BR warning. Declared here, next to
+ * that half of the contract, so a class states the requirement instead of re-deriving it.
+ *
+ * Structural parameter rather than `AtkSkillFormulaInput`: this module is what
+ * `_character-base.abstract` imports its weapon names from, so it cannot import back.
+ */
+interface WeaponCheck {
+  weapon: { isType(name: WeaponTypeName): boolean; isSubType(name: WeaponSubTypeName): boolean };
+}
+
+export const requiresWeaponType = (...requires: WeaponTypeName[]) =>
+  ({ weapon }: WeaponCheck): string =>
+    (requires.some((wType) => weapon.isType(wType)) ? '' : requires.join(', '));
+
+export const requiresWeaponSubType = (...requires: WeaponSubTypeName[]) =>
+  ({ weapon }: WeaponCheck): string =>
+    (requires.some((subType) => weapon.isSubType(subType)) ? '' : requires.join(', '));
+
 export const localizeRequirement = (requirement: string): string => {
   const parts = requirement.split(',').map((part) => part.trim()).filter(Boolean);
   const labelOf = (part: string) =>

@@ -2,8 +2,18 @@ import { MAX_OPTION_NUMBER } from '../constants/item-option-number.enum';
 import { MainModel } from '../models/main.model';
 import { createMainModel } from '../utils/create-main-model';
 import { normalizeRotation } from './rotation';
+import { normalizeRotationTabs } from './rotation-tabs';
 import { sanitizeSlotColors } from './slot-colors';
 import { normalizeSkillFormulaVersion } from '../skills/skill-formula-version';
+
+/**
+ * The ceilings the Cura panel's two target fields and their stored values agree on. A
+ * percentage no item comes near, and an HP máx. an order of magnitude above the sheet of
+ * a geared fourth class — both are there to keep a hand-edited token from storing a
+ * number the panel would then print.
+ */
+export const MAX_HEAL_RECEIVED = 1000;
+export const MAX_HEAL_TARGET_HP = 10_000_000;
 
 /**
  * Turn a stored build — a share token's sparse delta, the `ro-set` autosave, a named
@@ -59,9 +69,32 @@ export function normalizeSavedModel(savedData: Record<string, any> | null | unde
     }
   }
 
+  // `consumables2` used to be one stat food per stat, indexed by stat, so a build saved
+  // back then carries `null` where a stat was left empty. A stat's stick and its dish
+  // stack in game, so it is a plain set of chosen food ids now — and the ids an old build
+  // carries are already exactly that set, which is why dropping the holes is the whole
+  // migration: the same link loads the same buffs.
+  rawModel.consumables2 = [...new Set(rawModel.consumables2.filter(Boolean))];
+
   // A build saved before rotations existed carries no `rotation` key, arrives as [],
   // and becomes a rotation of one holding its selectedAtkSkill.
   rawModel.rotation = normalizeRotation(rawModel.rotation, rawModel.selectedAtkSkill);
+
+  // The comparison strip. A build with a single rotation — every build saved before the
+  // strip existed among them — comes back with no tabs at all, which is what one tab is.
+  const tabs = normalizeRotationTabs(rawModel.rotationTabs, rawModel.rotationTab);
+  rawModel.rotationTabs = tabs.tabs;
+  rawModel.rotationTab = tabs.tab;
+
+  // The Cura panel's rotation goes through the same two gates, with no fallback skill: an
+  // empty heal rotation is the state the panel opens in. Which skills survive is decided
+  // when the panel reads it, against the class that is loaded by then.
+  rawModel.healRotation = normalizeRotation(rawModel.healRotation);
+  const healTabs = normalizeRotationTabs(rawModel.healRotationTabs, rawModel.healRotationTab);
+  rawModel.healRotationTabs = healTabs.tabs;
+  rawModel.healRotationTab = healTabs.tab;
+  rawModel.healTargetReceived = Math.max(0, Math.min(MAX_HEAL_RECEIVED, Math.floor(Number(rawModel.healTargetReceived)) || 0));
+  rawModel.healTargetMaxHp = Math.max(0, Math.min(MAX_HEAL_TARGET_HP, Math.floor(Number(rawModel.healTargetMaxHp)) || 0));
 
   // Validation, not defaulting: the loop above already restores an absent map. This is
   // the one gate a hand-edited share token passes through, so a slot key the grid does

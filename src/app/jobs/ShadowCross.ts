@@ -171,10 +171,10 @@ export class ShadowCross extends GuillotineCross {
       name: 'Shadow Stab',
       label: '[V2] Shadow Stab Lv5',
       value: 'Shadow Stab==5',
-      acd: 0.5,
+      acd: 0,
       fct: 0,
       vct: 0,
-      cd: 1,
+      cd: 0.35,
       isMelee: true,
       verifyItemFn: ({ weapon }) => {
         const requires: WeaponTypeName[] = ['dagger'];
@@ -231,7 +231,7 @@ export class ShadowCross extends GuillotineCross {
       acd: 0.5,
       fct: 0,
       vct: 0,
-      cd: 0.75,
+      cd: 0.5,
       isMelee: true,
       canCri: true,
       baseCriPercentage: 0.5,
@@ -292,10 +292,10 @@ export class ShadowCross extends GuillotineCross {
       name: 'Impact Crater',
       label: '[V2] Impact Crater Lv5',
       value: 'Impact Crater==5',
-      acd: 0.5,
+      acd: 0,
       fct: 0,
       vct: 0,
-      cd: 5,
+      cd: 1.5,
       isMelee: true,
       canCri: true,
       baseCriPercentage: 0.5,
@@ -321,12 +321,13 @@ export class ShadowCross extends GuillotineCross {
       name: 'Fatal Shadow Claw',
       label: '[V2] Fatal Shadow Claw Lv10',
       value: 'Fatal Shadow Claw==10',
-      acd: 0.5,
-      fct: 1.5,
-      vct: 4,
+      acd: 0,
+      fct: 0.5,
+      vct: 0.5,
       cd: 60,
       isMelee: true,
       forceCri: true,
+      criDmgPercentage: 0.5,
       formula: (input: AtkSkillFormulaInput): number => {
         const { model, skillLevel, status, monster } = input;
         const { totalPow } = status;
@@ -354,10 +355,12 @@ export class ShadowCross extends GuillotineCross {
       ),
     },
     {
+      // Adulterar Veneno (SHC_POTENT_VENOM 5290): the TEN it ignores depends on the formula
+      // version, so setAdditionalBonus adds it rather than the dropdown.
       name: 'Potent Venom',
       label: 'Potent Venom',
       inputType: 'dropdown',
-      dropdown: genSkillList(10, (lv) => ({ pene_res: lv * 3 })),
+      dropdown: genSkillList(10),
     },
     {
       name: 'Shadow Exceed',
@@ -401,6 +404,12 @@ export class ShadowCross extends GuillotineCross {
       if (weapon.isType('katar')) criBonus = 5 + shadowSenseLv * 2;
       addBonus(totalBonus, 'cri', criBonus);
     }
+
+    // The 28/10/2026 patch cut it from 3% to 2% per level, 30% -> 20% at Nv10: the client
+    // description of that date and LATAM's notice (https://ro.gnjoyamericas.com/pt/news/notice/446,
+    // "Ignora 30%" -> "Ignora 20%"). The replays recorded before it measured the 3%.
+    const venomPerLv = params.model.skillFormulaVersion === 'pre-rebalance' ? 3 : 2;
+    addBonus(totalBonus, 'pene_res', this.activeSkillLv('Potent Venom') * venomPerLv);
 
     return totalBonus;
   }

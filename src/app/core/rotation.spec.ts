@@ -3,6 +3,8 @@ import {
   BASIC_ATTACK_VALUE,
   MAX_ROTATION_LENGTH,
   compactRotationForShare,
+  defaultAtkSkill,
+  findRotationSkill,
   firstRealSkill,
   isBasicAttack,
   normalizeRotation,
@@ -84,6 +86,33 @@ describe('pruneRotationForClass', () => {
   });
 });
 
+describe('findRotationSkill', () => {
+  // The catalog as HyperNovice writes it: two entries of one skill, sharing the engine's
+  // `name` and told apart only by `value`. Resolving the second by the name in front of
+  // `==` finds nothing, which is what dropped the Acertos picked on its row.
+  const atkSkills = [
+    { name: 'Meteor Storm Buster', value: 'Meteor Storm Buster==10', levelList: [{ value: 'Meteor Storm Buster==4' }] },
+    { name: 'Meteor Storm Buster', value: 'Meteor Storm Buster (Explosão)==10', levelList: [{ value: 'Meteor Storm Buster (Explosão)==4' }] },
+    { name: 'Sunset Blast', value: 'Sunset Blast==5', values: ['Sunset Blast==4'] },
+  ];
+
+  it('tells two entries of one skill apart by value, suffix included', () => {
+    expect(findRotationSkill(atkSkills, 'Meteor Storm Buster==10')).toBe(atkSkills[0]);
+    expect(findRotationSkill(atkSkills, 'Meteor Storm Buster (Explosão)==10')).toBe(atkSkills[1]);
+  });
+
+  it('resolves a levelList entry and a values[] alias to the entry that owns it', () => {
+    expect(findRotationSkill(atkSkills, 'Meteor Storm Buster (Explosão)==4')).toBe(atkSkills[1]);
+    expect(findRotationSkill(atkSkills, 'Sunset Blast==4')).toBe(atkSkills[2]);
+  });
+
+  it('finds nothing for a value no entry carries, and survives an empty catalog', () => {
+    expect(findRotationSkill(atkSkills, 'Cross Impact==5')).toBeUndefined();
+    expect(findRotationSkill(undefined, 'Solar Kick==7')).toBeUndefined();
+    expect(findRotationSkill(atkSkills, BASIC_ATTACK_VALUE)).toBeUndefined();
+  });
+});
+
 describe('compactRotationForShare', () => {
   it('drops a rotation that is exactly the mirrored skill, keeping old tokens byte-identical', () => {
     const preset = { selectedAtkSkill: 'Solar Kick==7', rotation: ['Solar Kick==7'], level: 200 };
@@ -116,5 +145,27 @@ describe('compactRotationForShare', () => {
     const shared = compactRotationForShare(preset) as Record<string, any>;
 
     expect(normalizeRotation(shared['rotation'], shared['selectedAtkSkill'])).toEqual(preset.rotation);
+  });
+});
+
+/**
+ * A habilidade padrão — cards bLnU1DLpGeA2vxQ794I4 e FPpmOoKCq7KzPxV4NUZ3.
+ *
+ * Esconderijo entrou na cabeça do catálogo do Gatuno, e `atkSkills[0]` deixou de ser uma
+ * habilidade que bate. Quem resolve "o jogador não escolheu nada" — a sessão do app e o
+ * `resolveAtkSkill` do servidor MCP — passa por aqui para não cair numa utilitária.
+ */
+describe('defaultAtkSkill', () => {
+  it('pula a utilitária no topo do catálogo', () => {
+    expect(defaultAtkSkill([{ value: 'Hiding==1', isUtility: true }, { value: 'Fatal Manace==10' }]))
+      .toBe('Fatal Manace==10');
+  });
+
+  it('devolve a primeira quando a classe só tem utilitárias, em vez de nada', () => {
+    expect(defaultAtkSkill([{ value: 'Hiding==1', isUtility: true }])).toBe('Hiding==1');
+  });
+
+  it('aguenta uma lista vazia', () => {
+    expect(defaultAtkSkill([])).toBeUndefined();
   });
 });

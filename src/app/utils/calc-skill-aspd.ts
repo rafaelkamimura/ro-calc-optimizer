@@ -2,7 +2,7 @@ import { AtkSkillModel } from '../jobs/_character-base.abstract';
 import { SkillAspdModel } from '../models/damage-summary.model';
 import { EquipmentSummaryModel } from '../models/equipment-summary.model';
 import { StatusSummary } from '../models/status-summary.model';
-import { SKILL_ID_BY_NAME } from '../skills';
+import { isMemorizableSkill, SKILL_ID_BY_NAME } from '../skills';
 import { floor } from './floor';
 import { round, roundUp } from './round';
 
@@ -19,8 +19,21 @@ import { round, roundUp } from './round';
  */
 const HIT_PER_SEC_PRECISION = 6;
 
+/**
+ * The part of an {@link AtkSkillModel} this function actually reads.
+ *
+ * Declared structurally so a skill that is not an attack can be timed by the same code:
+ * the Cura panel's healing skills carry the client's fct/vct/acd/cd and nothing else, and
+ * routing them through here is what makes a `cd__<id>` or `vct__<id>` item reduction
+ * shorten a heal exactly as it shortens a damage skill. An `AtkSkillModel` still
+ * satisfies it, so every existing caller is unchanged.
+ */
+export type SkillTimingModel = Pick<AtkSkillModel,
+  'name' | 'acd' | 'fct' | 'vct' | 'cd' |
+  'hitEveryNSec' | 'isMatk' | 'element' | 'timingUnknown' | 'ignoreAspdFloor'>;
+
 export const calcSkillAspd = (params: {
-  skillData: AtkSkillModel;
+  skillData: SkillTimingModel;
   totalEquipStatus: EquipmentSummaryModel;
   status: StatusSummary;
   skillLevel: number;
@@ -44,15 +57,20 @@ export const calcSkillAspd = (params: {
   // client's own numbers — src/app/skills/skill-delay.spec.ts holds every class to them.
   const client = { fct: skillFct, vct: skillVct, acd: skillAcd, cd: skillCd };
 
-  if (totalEquipStatus['releasedSkill']) {
+  // item.json keys cast/cooldown reductions by skill id; fall back to the name for
+  // skills without a catalog id yet.
+  const id = SKILL_ID_BY_NAME[name] ?? name;
+
+  // [Lançar Magia] (Release) fires a spell [Memorizar] put away, so it pays neither the
+  // cast nor the recarga — but only for a spell that has a Grimório. The toggle lives on
+  // the Warlock and every later class inherits it, so without this gate a fourth-class
+  // skill the spellbook cannot hold came out with no recarga at all: Espíritos Ancestrais
+  // read "Recarga 0s" with the toggle on (card yZwUijZVK81HxNrvkVrV).
+  if (totalEquipStatus['releasedSkill'] && isMemorizableSkill(id)) {
     skillCd = 0;
     skillFct = 0;
     skillVct = 0;
   }
-
-  // item.json keys cast/cooldown reductions by skill id; fall back to the name for
-  // skills without a catalog id yet.
-  const id = SKILL_ID_BY_NAME[name] ?? name;
   const reduceSkillCd = totalEquipStatus[`cd__${id}`] || 0;
   const reduceSkillVct = totalEquipStatus[`vct__${id}`] || 0;
   const reduceSkillVctFix = totalEquipStatus[`fix_vct__${id}`] || 0;
@@ -87,6 +105,7 @@ export const calcSkillAspd = (params: {
 
   return {
     timingUnknown: skillData.timingUnknown,
+    ignoreAspdFloor: skillData.ignoreAspdFloor,
     cd: skillCd,
     reducedCd,
     vct: skillVct,

@@ -25,9 +25,11 @@ test('calculator becomes usable before optional descriptions and history arrive'
   await expect(page.locator('#ro-splash')).toHaveCount(0, { timeout: 40_000 });
   await expect(page.getByRole('button', { name: 'ATQ 26', exact: true })).toBeVisible();
 
-  const files = await page.evaluate(() => {
+  // A production build injects the manifest into the page (tools/inject-data-manifest.mjs);
+  // the development server does not, and the app fetches assets/data-manifest.json instead.
+  const files = await page.evaluate(async () => {
     const boot = window as Window & { __RO_DATA__?: { files: Record<string, string> } };
-    return boot.__RO_DATA__?.files;
+    return boot.__RO_DATA__?.files ?? (await (await fetch('assets/data-manifest.json')).json()).files as Record<string, string>;
   });
   expect(files).toBeDefined();
   await expect.poll(() => requested.some(url => url.includes(files!.skillDescriptions))).toBe(true);
@@ -36,10 +38,15 @@ test('calculator becomes usable before optional descriptions and history arrive'
   expect(initialChunks.every(url => preloadLinks.includes(url))).toBe(true);
 
   finishDescriptions();
+  // The changelog is a fetched artifact rather than a bundled chunk, so booting the
+  // calculator must not touch it: it is ~780 KB of prose that most readers never open.
+  // tools/changelog-out-of-bundle.spec.ts guards the other half, that nothing imports it.
+  expect(requested.some(url => url.includes(files!.releaseHistory))).toBe(false);
+
   await page.getByRole('button', { name: 'Novidades', exact: true }).click();
   await expect(page.getByRole('dialog').getByText('Histórico original (pré-fork) →')).toBeVisible();
   await expect(page.getByRole('dialog').locator('li')).not.toHaveCount(0);
-  expect(requested.filter(url => /\/chunk-.*\.js$/.test(url)).some(url => !preloadLinks.includes(url))).toBe(true);
+  await expect.poll(() => requested.some(url => url.includes(files!.releaseHistory))).toBe(true);
 });
 
 test('hover descriptions refresh when the deferred datasets arrive', async ({ page }) => {
@@ -48,7 +55,8 @@ test('hover descriptions refresh when the deferred datasets arrive', async ({ pa
   const skillsPending = new Promise<void>(resolve => { finishSkills = resolve; });
   const itemsPending = new Promise<void>(resolve => { finishItems = resolve; });
   await page.route('**/assets/data/skill-descriptions*.json', async route => { await skillsPending; await route.continue(); });
-  await page.route('**/assets/data/items-desc.*.json', async route => {
+  // items-desc.json on the development server, items-desc.<hash>.json in a production build.
+  await page.route(/\/assets\/data\/items-desc(\.[\w-]+)?\.json$/, async route => {
     await itemsPending;
     await route.fulfill({ json: { 401147: 'Descrição do item carregada depois do primeiro cálculo.' } });
   });

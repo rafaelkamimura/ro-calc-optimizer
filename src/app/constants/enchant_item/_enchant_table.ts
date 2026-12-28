@@ -99,6 +99,7 @@ import { angelRibbonWing3, angelRibbonWing4 } from './angel_ribbon_wing';
 import { explorerEngineEnchants, littleGardenSlot4 } from './explorer_league';
 import { anni5th } from './anniversary5th';
 import { bp7_2, bp7_4 } from './bp7';
+import { BOOSTER_WEAPONS, boosterWeapon3, boosterWeapon4 } from './booster_weapon';
 import { cirAutumnGarment2, cirAutumnGarment3, cirAutumnGarment4, cirAutumnSummer2, cirAutumnWinter2, cirSpringGarment2, cirSpringGarment3, cirSpringGarment4, manAutumnGarment2, manAutumnGarment3, manAutumnGarment4, manAutumnSummer2, manAutumnWinter2, manSpringGarment2, manSpringGarment3, manSpringGarment4, signetAcc3, signetAcc4, stellarAcc2, stellarAcc3, stellarAcc4 } from './constellation_tower';
 import { crafted3, crafted4 } from './crafted_weapon';
 import { dimGlaArmor2, dimGlaArmor3, dimGlaArmor4, dimGlaBoot2, dimGlaBoot3, dimGlaBoot4, dimGlaGarment2, dimGlaGarment3, dimGlaGarment4, dimWeapon2, dimWeapon3, dimWeapon4 } from './dim_glacier';
@@ -228,9 +229,26 @@ const eaFsSp15 = [...ea15, ...fs35, ...sp25, ...fatal14];
 const toyFactory = [...sp25, ...fs35, ...sh13, ...matk12, AttackDelay._1, ...aspd24];
 const racing3rd = [EA._1, EA._2, FS._1, FS._2, Sharp._1, Sharp._2, Fatal._1, Fatal._2, Spell._1, Spell._2, AttackDelay._1, AttackDelay._2];
 
-const illusionArmor = ['Improve_Orb_Atk', 'Improve_Orb_Matk', 'Improve_Orb_Archer', 'Improve_Orb_Delay'];
-const illusionGarment = ['Improve_Orb_Speed', 'Improve_Orb_Cast', 'Improve_Orb_Cri', 'Improve_Orb_Above'];
-const illusionBoot = [
+/*
+ * Encantos Ilusión — one const per column of the Módulo table on browiki's Equipamentos
+ * Ilusión page. The five pieces (Colete, Motor, Perna, Soquete and Turbina) take 3
+ * encantos each, and every socket offers that piece's whole column; the per-module
+ * "x1/x2/x3" repeat cap the wiki prints is a rule of the NPC, not of the list.
+ *
+ * The "Módulo de ..." items (25670-25705) are the NPC's input, not the socket's content:
+ * the table's Encanto column names what actually lands in the gear, and that is what these
+ * lists hold. It is the same split as Automatron, where the 98 "Automódulo de ..." items
+ * (1000105+) stay out of item.json and the `Automatic_Orb*` encantos are what get offered.
+ *
+ * The raw Korean strings are aegisNames of LATAM encantos that have no kRO enchant enum.
+ *
+ * @see https://browiki.org/wiki/Equipamentos_Ilusión
+ */
+/** The N- column, shared by Colete, Motor and Perna: N-DEF (29527) and N-DEFM (29528). */
+const illusionNormalDef = ['마력석_초록', '마력석_검정'];
+const illusionArmorOrbs = ['Improve_Orb_Atk', 'Improve_Orb_Matk', 'Improve_Orb_Archer', 'Improve_Orb_Delay'];
+const illusionGarmentOrbs = ['Improve_Orb_Speed', 'Improve_Orb_Cast', 'Improve_Orb_Cri', 'Improve_Orb_Above'];
+const illusionBootOrbs = [
   'Improve_Orb_Fix',
   'Improve_Orb_Heal',
   'Improve_Orb_L_Vit',
@@ -241,15 +259,37 @@ const illusionBoot = [
   'Improve_Orb_L_LUK',
   'Improve_Orb_Health',
 ];
-const illusionAcc = [EA._5, Spell._5, AttackDelay._4, Fatal._4, ...BaseState._3];
-// '마법석성' = U-Mental (29545), '마법석암' = U-Mana (29546): LATAM Illusion-accessory
-// magic-stone enchants (raw aegisNames — not in the kRO enchant enums).
-const illusionAccR = [EA._5, Spell._5, AttackDelay._4, Fatal._4, Str._3, Agi._3, Vit._3, Luk._3, '마법석성', '마법석암'];
-const illusionAccL = [EA._5, Spell._5, AttackDelay._4, Fatal._4, Int._3, Dex._3, Vit._3, Luk._3, '마법석성', '마법석암'];
+const illusionArmor = [...illusionNormalDef, ...illusionArmorOrbs];
+const illusionGarment = [...illusionNormalDef, ...illusionGarmentOrbs];
+// S-SPMax (29530) is the Perna's alone — the Escudo borrows the rest of the orb list.
+const illusionBoot = [...illusionNormalDef, ...illusionBootOrbs, '마력석_파랑'];
+/** The four encantos every Ilusión accessory column opens with. */
+const illusionAccShared = [EA._5, Spell._5, AttackDelay._4, Fatal._4];
+const illusionAcc = [...illusionAccShared, ...BaseState._3];
+// S-HPR, U-Vida and U-Mental are the right accessory's alone, S-SPR, U-Alma and U-Mana the
+// left's: each of those módulos names only that side's two pieces in its client description.
+// The six N- attribute módulos name all four pieces, so they go on both sides — the client
+// spells a side out whenever there is one, which the wiki's grid does not. The pools spec
+// holds every entry here against that client text.
+const illusionAccR = [
+  ...illusionAcc,
+  '청록색보석', // S-HPR (29529)
+  '마법석화', // U-Vida (29543)
+  '마법석성', // U-Mental (29545)
+];
+const illusionAccL = [
+  ...illusionAcc,
+  '파란색보석', // S-SPR (29532)
+  '마법석풍', // U-Alma (29544)
+  '마법석암', // U-Mana (29546)
+];
+// The Escudo Ilusión has no column on the wiki — it is not one of the five pieces Elyumina
+// hands out. Its pool stays the union it has always been, spelled out against the orb lists
+// so completing the five real columns does not silently widen a list with no source.
 const illusionShield = [
-  ...illusionArmor,
-  ...illusionBoot.filter((a) => a !== 'Improve_Orb_Fix'),
-  ...illusionGarment.filter((a) => a !== 'Improve_Orb_Above'),
+  ...illusionArmorOrbs,
+  ...illusionBootOrbs.filter((a) => a !== 'Improve_Orb_Fix'),
+  ...illusionGarmentOrbs.filter((a) => a !== 'Improve_Orb_Above'),
   ...illusionAcc,
 ];
 
@@ -364,7 +404,7 @@ const automaticBoot = [
   'Automatic_Orb44',
   'Automatic_Orb45',
 ];
-/** The Escudo column — M-Cura and P-Refletor stay out, see the note above. */
+/** The Escudo column, which takes M-Rapidez at x1 where the Motor takes it at x2. */
 const automaticShield = [
   ...automaticBasicDef, // B-DEF x3, B-DEFM x3
   'Automatic_Orb15', // M-HPMax x2
@@ -392,13 +432,17 @@ const twinCannon = [Fatal._3, AttackDelay._3, Spell._4, EA._3, ...BaseState._3];
 
 const whiteWingSuit = [...tempOpts._1_3, ...BaseState._1_3];
 // Excelion "Diagramas", by the table on browiki's Equipamento Excelion page. The four
-// pieces share one pool of three slots but not the same entries: A-ESQV is armour/garment
-// only, A-FOR and A-INT are the Colete's alone, and the shield and the boot take neither.
-// The E-/I-/R-/C- categories are element, freeze immunity, resistance and regen — none of
-// them exist as items here, so they cannot be offered.
-const excelionGear = ['Reactor_A_DEF', 'Reactor_A_ATK', 'Reactor_A_MATK', 'Reactor_A_MHP', 'Reactor_A_MSP', 'Reactor_A_ASPD'];
-const excelion = ['Reactor_A_AVOI', ...excelionGear];
-const excelionSuit = ['Reactor_A_STR', 'Reactor_A_INT', ...excelion];
+// pieces take three slots each but not the same entries: the C- regen family is the only
+// one all four share, A-ESQV is the Colete's and the Motor's, A-FOR / A-INT / I-Gelo are
+// the Colete's alone, and the R- resistance family is the Motor's alone. The wiki's
+// "x1/x3" column is the NPC's repeat cap, not a restriction on the list.
+// The E- family (element on the armour) stays out: the engine reads `armorElement` from
+// the armour or its card only, never from an enchant, so an entry here would be inert.
+const excelionCure = ['Reactor_Cure_101', 'Reactor_Cure_102', 'Reactor_Cure_201', 'Reactor_Cure_202'];
+const excelionGear = ['Reactor_A_DEF', 'Reactor_A_ATK', 'Reactor_A_MATK', 'Reactor_A_MHP', 'Reactor_A_MSP', 'Reactor_A_ASPD', ...excelionCure];
+const excelionAvoi = ['Reactor_A_AVOI', ...excelionGear];
+const excelionWing = ['Reactor_T_FIRE', 'Reactor_T_WATER', 'Reactor_T_GROUND', 'Reactor_T_WIND', ...excelionAvoi];
+const excelionSuit = ['Reactor_A_STR', 'Reactor_A_INT', 'Reactor_A_FROZ', ...excelionAvoi];
 
 const racingShoes = [...ea45, FS._6, ...sp45, ...aspd34, ...critical34, ...BaseState._1_3];
 
@@ -840,7 +884,7 @@ export const EnchantTable: EntTable[] = [
   { name: 'Fallen Angel Wing [1]', enchants: [null, eaFsSp15, eaFsSp15, eaFsSp15] },
 
   { name: 'Excelion_Suit', enchants: [null, excelionSuit, excelionSuit, excelionSuit] },
-  { name: 'Excelion_Wing', enchants: [null, excelion, excelion, excelion] },
+  { name: 'Excelion_Wing', enchants: [null, excelionWing, excelionWing, excelionWing] },
   { name: 'Excelion_Shield', enchants: [null, excelionGear, excelionGear, excelionGear] },
   { name: 'Excelion_Boots', enchants: [null, excelionGear, excelionGear, excelionGear] },
 
@@ -880,15 +924,6 @@ export const EnchantTable: EntTable[] = [
   { name: 'Illusion_BC_L', enchants: [null, illusionAccL, illusionAccL, illusionAccL] },
   { name: 'Illusion_Shield_A', enchants: [null, illusionShield, illusionShield, illusionShield] },
   { name: 'Illusion_Shield_B', enchants: [null, illusionShield, illusionShield, illusionShield] },
-
-  // [Apoio]/bound "E_" Illusion pieces: same enchant pools as their base
-  // counterparts. Required so replay/preset imports render their socket-enchants
-  // — getEnchants() matches by exact aegisName, and the E_ prefix has no base entry.
-  { name: 'E_Illusion_Armor_A', enchants: [null, illusionArmor, illusionArmor, illusionArmor] },
-  { name: 'E_Illusion_Engine_B', enchants: [null, illusionGarment, illusionGarment, illusionGarment] },
-  { name: 'E_Illusion_Leg_A', enchants: [null, illusionBoot, illusionBoot, illusionBoot] },
-  { name: 'E_Illusion_B_R', enchants: [null, illusionAccR, illusionAccR, illusionAccR] },
-  { name: 'E_Illusion_B_L', enchants: [null, illusionAccL, illusionAccL, illusionAccL] },
 
   { name: '[Upgrade] Illusion Ring [1]', enchants: [null, illusionAcc, illusionAcc, illusionAcc] },
   { name: 'Secret Illusion Ring [1]', enchants: [null, ['Improve_Orb_L_Varmundt', ...illusionAcc], illusionAcc, illusionAcc] },
@@ -1920,14 +1955,32 @@ export const EnchantTable: EntTable[] = [
   { name: "S_BP8_Magic_S", enchants: [null, null, nebularShadow2, nebularShadow34] },
 
   { name: "Nebula_Nec_LT_TH", enchants: [null, null, nebularPendant3, nebularPendant4] },
+
+  ...BOOSTER_WEAPONS.map((name): EntTable => ({ name, enchants: [null, null, boosterWeapon3, boosterWeapon4] })),
 ];
 
 Object.freeze(EnchantTable);
 
 const map = new Map(EnchantTable.map((a) => [a.name, a.enchants]));
 
+/**
+ * The enchant slots of an item, by aegisName.
+ *
+ * A missing row falls back to the base name under an `E_` prefix. The client re-issues an
+ * item by prefixing its aegisName and bracketing its display name — "[Apoio]" for the ten
+ * Ilusión equips, "[Evento]"/"[Especial]" for consumables — and a re-issue is the same item,
+ * so it takes the same pools. Keyed on the whole name, each one needed a row restating its
+ * base's, and a missing row offers the player no socket at all: the Ilusión set was patched
+ * piece by piece three times over and still had five pieces dark.
+ *
+ * Fallback only, and only for `E_`, because a prefix does not always mean a re-issue: the 33
+ * `D_Glacier_*` rows all take different pools from their `Glacier_*` base. An explicit row
+ * still wins, so a re-issue that ever diverges is handled the way those are — by adding one.
+ */
 export const getEnchants = (name) => {
-  return map.get(name);
+  const own = map.get(name);
+  if (own) return own;
+  return typeof name === 'string' && name.startsWith('E_') ? map.get(name.slice(2)) : undefined;
 };
 
 /** Every weapon Snow enchants in Malangdo, as a set of item ids (see MALANGDO_WEAPON_IDS). */

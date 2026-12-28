@@ -1,5 +1,6 @@
 import { ElementType } from '../constants/element-type.const';
 import { EquipmentModel } from '../constants/item-type.enum';
+import { RotationTab } from '../core/rotation-tabs';
 import { SlotColorMap } from '../core/slot-colors';
 import { CustomAttachments } from '../core/custom-attachments';
 import type { SkillFormulaVersion } from '../skills/skill-formula-version';
@@ -66,6 +67,36 @@ export interface MainModel extends Partial<EquipmentModel> {
   skillStacks?: Record<string, number>;
   /** Accumulation for each rotation tile, in the same order as `rotation`. */
   rotationStacks?: number[];
+  /**
+   * The rotations this build keeps side by side, as the "Rotação 1 | Rotação 2 | +" strip
+   * draws them, with {@link MainModel.rotationTab} saying which one `rotation` is holding.
+   * Empty while the build has the single rotation it starts with, which is also what a
+   * build saved before the strip existed loads as.
+   *
+   * Read it through `readRotationTabs()` (src/app/core/rotation-tabs.ts) and never by
+   * hand: the active tab's slot here is a stale copy that only that function refreshes.
+   */
+  rotationTabs: RotationTab[];
+  /** Which tab of {@link MainModel.rotationTabs} `rotation` is currently holding. */
+  rotationTab?: number;
+  /**
+   * The heal rotation the Cura panel cycles through, and its strip of tabs — the same four
+   * fields the attack rotation is made of, under their own names, so the two never mix.
+   * `healRotationStacks` holds the party size of each step that reads one (Sopro Divino).
+   * Only the ArchBishop line draws the panel; every other build leaves these empty, which
+   * is also what keeps them out of its share token. Read them through `readHealRotation()`
+   * (heal-rotation-view.ts), which drops what the current class cannot cast.
+   */
+  healRotation: string[];
+  healRotationStacks: number[];
+  healRotationTabs: RotationTab[];
+  healRotationTab?: number;
+  /** "Cura recebida" of whoever the Cura panel is healing, in percent. Belongs to the
+   *  target, not to this character, which is why it is typed in rather than computed. */
+  healTargetReceived?: number;
+  /** "HP máx." of that same target, which Mediale Votum heals a share of. Zero means this
+   *  character's own, i.e. healing yourself. */
+  healTargetMaxHp?: number;
   /** Configurable auto-cast choices, stored as in-game skill ids. */
   autoCastSelections: {
     autoSpell?: number;

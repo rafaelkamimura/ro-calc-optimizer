@@ -1,14 +1,16 @@
 import { ViewState } from '../state/view-state';
 import { Events } from '../services/events';
 import type { SkillFormulaVersion } from '../../app/skills/skill-formula-version';
-import { itemSlotLabelPtBr } from '../../app/constants/item-slot-i18n';
+import { itemSlotLabelKey } from '../../app/constants/item-slot-i18n';
+import { Translate } from '../../app/i18n';
 import { DropdownModel } from '../../app/models/dropdown.model';
 import { dmgTypeLabel as dmgTypeLabelUtil, skillDescHtml } from '../../app/utils';
 import { RotationCycle } from '../../app/core/rotation-schedule';
-import { RotationEntryView, RotationView } from '../../app/layout/pages/ro-calculator/battle-hud/rotation-view';
+import { RotationAutoCastView, RotationEntryView, RotationView } from '../../app/layout/pages/ro-calculator/battle-hud/rotation-view';
 import { DamageBranch } from './rotation-list';
 import { CritRateBreakdown, CritRateStep } from '../../app/core/crit-rate';
 import {
+  buildComponentRows,
   buildDpsSteps,
   buildGraphClusters,
   buildOptimizeInfo,
@@ -17,6 +19,7 @@ import {
   computeTimeToKill,
   CritRateRow,
   CritRateRowCache,
+  DamageComponentRow,
   deltaPercent,
   DpsSide,
   DpsSteps,
@@ -31,8 +34,6 @@ import {
   TimeToKill,
 } from '../../app/layout/pages/ro-calculator/battle-hud/battle-hud.logic';
 
-/** Hab./s is rendered to 2 decimals, so anything below this reads as "no change". */
-const HITS_PER_SEC_EPSILON = 0.005;
 import { DamageFormulaCalc, DamageFormulaNode } from '../../app/models/damage-summary.model';
 import { formatNumber } from '../../app/utils/format-number';
 import { ReductionCategory, ReductionRow } from '../../app/layout/pages/ro-calculator/reduction-breakdown';
@@ -79,6 +80,17 @@ export class BattleHudComponent extends ViewState {
    rotationView2: RotationView | null = null;
   /** The raw ordered values — the list edits this, not the view. */
    rotation: string[] = [];
+  /**
+   * The comparison strip above the card. One tab is the plain rotation this panel always
+   * showed, so the strip only draws once there is something to compare against.
+   */
+   rotationTabCount = 1;
+   activeRotationTab = 0;
+   canAddRotationTab = true;
+  /** The strip's labels: a lone tab is just "Rotação", numbered once there are more. */
+  rotationTabLabel(index: number): string {
+    return this.rotationTabCount > 1 ? this.text('rot.tabNumbered', { n: index + 1 }) : this.text('rot.tab');
+  }
   get hasFlashCombo(): boolean {
     return this.rotation.some((skill) => skill.startsWith('Flash Combo=='));
   }
@@ -99,6 +111,9 @@ export class BattleHudComponent extends ViewState {
 
    relieveLevelChange = new Events<number>();
    rotationChange = new Events<{ rotation: string[]; stacks: number[] }>();
+   rotationTabSelect = new Events<number>();
+   rotationTabAdd = new Events<void>();
+   rotationTabRemove = new Events<number>();
    stackChange = new Events<{ index: number; stack: number }>();
    optimizeClick = new Events<void>();
 
@@ -119,10 +134,12 @@ export class BattleHudComponent extends ViewState {
    reductionRowClick = new Events<ReductionRow>();
    incomingReductionClick = new Events<IncomingDamageStep>();
 
-  // Display-only pt-BR for the skill damage type (see dmgTypeLabelUtil;
+  constructor(private readonly text: Translate) { super(); }
+
+  // Display-only label for the skill damage type (see dmgTypeLabelUtil;
   // the raw value still drives the [hidden] logic elsewhere, e.g. Magical-only chips).
   dmgTypeLabel(type: string): string {
-    return dmgTypeLabelUtil(type);
+    return dmgTypeLabelUtil(type, this.text);
   }
 
   // Elements without a `property_*` rule in styles.css (Neutral is the only one —
@@ -303,6 +320,13 @@ export class BattleHudComponent extends ViewState {
     return entry?.isBasic ? '' : skillDescHtml(entry?.icon);
   }
 
+  /** The parts a split skill's damage is made of, closed by the total they add up to — the
+   *  asteroid and the meteors behind Colisão Astral. Null when the skill has one part,
+   *  which is every skill without a second packet. */
+  get damageComponents(): DamageComponentRow[] | null {
+    return buildComponentRows(this.dmg, this.isComparing ? this.dmg2 : null, this.text);
+  }
+
   /** Per-hit range behind a multi-hit total: the design's "soma de N golpes · X – Y cada". */
   get activePerHit(): { hits: number; min: number; max: number } | null {
     const hits = this.dmg?.skillTotalHit ?? 0;
@@ -401,6 +425,71 @@ export class BattleHudComponent extends ViewState {
     });
   }
 
+  /**
+   * The glued proc's own skill details, which is the panel the tiles open for themselves.
+   *
+   * `cast.summary` is what `solveAutoCast()` returned for the proc, and that is the per-skill
+   * summary directly rather than Batalha's full one — so the damage type, the element and
+   * its multiplier sit at the top level here, exactly as the Auto-conjuração tab reads them.
+   */
+  openAutoCastDetails(payload: { index: number; key: string; event: Event }, details: any): void {
+    const found = this.findAutoCast(payload);
+    if (!found) return;
+    const { entry, cast } = found;
+    const summary = cast.summary;
+    details?.open(payload.event, {
+      entry: {
+        name: cast.name,
+        levelLabel: cast.levelLabel,
+        icon: cast.skillId,
+        isBasic: false,
+        dmgTypeLabel: this.dmgTypeLabel(summary?.dmgType ?? ''),
+        element: summary?.skillPropertyAtk,
+        propertyMultiplier: summary?.skillPropertyMultiplier,
+        hasDamageSpread: cast.hasDamageSpread,
+        critWeighted: cast.damageRanges.length > 1,
+      },
+      summary,
+      autoCast: {
+        sourceName: cast.sourceName,
+        // The trigger is this tile, named: on the Auto-conjuração tab the trigger is
+        // whichever skill is selected, so there the label has nothing to name.
+        triggerLabel: this.text('rot.autoTrigger', { trigger: entry.name }),
+        chance: cast.chance,
+        activationsPerSecond: cast.activationsPerSecond,
+        expectedDamagePerActivation: cast.damage,
+        dps: cast.dps,
+        contribution: cast.contributionPercent,
+      },
+    }, payload.event.currentTarget);
+  }
+
+  /** One of the glued proc's rolls was clicked — the same formula popovers the tiles use,
+   *  fed the proc's own solve. */
+  openAutoCastDamage(payload: { index: number; key: string; event: Event; branch: DamageBranch }, popovers: any): void {
+    const found = this.findAutoCast(payload);
+    if (!found) return;
+    const { cast } = found;
+    popovers?.open(payload.event, payload.branch, {
+      entry: {
+        name: cast.name,
+        isBasic: false,
+        hasDamageSpread: cast.hasDamageSpread,
+        critWeighted: cast.damageRanges.length > 1,
+      },
+      summary: cast.summary,
+    });
+  }
+
+  /** The proc is found by key rather than by position: one tile can fire more than one, and
+   *  the order they resolve in is the item's, not the reader's. */
+  private findAutoCast(payload: { index: number; key: string }): { entry: RotationEntryView; cast: RotationAutoCastView } | null {
+    const entry = this.rotationView?.entries?.[payload.index];
+    const cast = entry?.autoCasts?.find((proc) => proc.key === payload.key);
+
+    return entry && cast ? { entry, cast } : null;
+  }
+
   trackByIndex(index: number): number {
     return index;
   }
@@ -410,7 +499,7 @@ export class BattleHudComponent extends ViewState {
   }
 
   get cycle2(): RotationCycle | null {
-    return this.isComparing ? this.rotationView2?.cycle ?? null : null;
+    return this.comparedRotationView?.cycle ?? null;
   }
 
   /** A one-entry rotation reads as "spam this skill", so the panel promotes Hab./s and
@@ -419,12 +508,18 @@ export class BattleHudComponent extends ViewState {
     return this.rotation?.length === 1;
   }
 
+  /** The compared build's rotation, only while there is a comparison to show it for. */
+  get comparedRotationView(): RotationView | null {
+    return this.isComparing ? this.rotationView2 : null;
+  }
+
   /** Unit for the kill count next to "Morre em" — "1 usos" was the one place the panel
-   *  printed a plural for a single thing. */
+   *  printed a plural for a single thing. In a comparison it agrees with the compared
+   *  count, the number it sits beside. */
   get killCountLabel(): string {
-    const one = this.rotationView?.cyclesToKill === 1;
-    if (this.isSingleEntryRotation) return one ? 'uso' : 'usos';
-    return one ? 'ciclo' : 'ciclos';
+    const one = (this.comparedRotationView ?? this.rotationView)?.cyclesToKill === 1;
+    if (this.isSingleEntryRotation) return this.text(one ? 'hud.use' : 'hud.uses');
+    return this.text(one ? 'hud.cycle' : 'hud.cycles');
   }
 
   /**
@@ -496,11 +591,11 @@ export class BattleHudComponent extends ViewState {
     return !!this.dmg?.isAutoSpell;
   }
 
-  // pt-BR item-slot labels for the compare ribbon, e.g. ['boot'] -> 'Bota' — same
-  // util the compare-slot picker uses (ro-calculator.component.ts line ~341).
+  // Item-slot labels for the compare ribbon, e.g. ['boot'] -> 'Botas' — same util the
+  // compare-slot picker uses (ro-calculator.component.ts line ~341).
   get compareRibbonText(): string {
-    const slots = (this.compareItemNames || []).map((v) => itemSlotLabelPtBr(v));
-    return (this.compareStats ? ['Nível e atributos', ...slots] : slots).join(', ');
+    const slots = (this.compareItemNames || []).map((v) => this.text(itemSlotLabelKey(v)));
+    return (this.compareStats ? [this.text('eq.compareRibbonLevels'), ...slots] : slots).join(', ');
   }
 
   // --- Hero (DPS / damage per use) -------------------------------------------
@@ -526,17 +621,15 @@ export class BattleHudComponent extends ViewState {
     return pickHitsPerSec(this.totalSummary, this.hasSelectedChances);
   }
 
-  // Compare build's "Hab./s", shown as `6 → 7,2` next to the current one. Null unless
-  // we're comparing AND the rate actually moved: unlike DPS/"Morre em" (which shift on
-  // any damage change), swapping most items leaves the cast/ASPD rate untouched, and
-  // rendering `6 → 6` on every comparison is noise rather than information.
+  // Compare build's "Hab./s", shown as `6 → 7,2` next to the current one, and as `6 → 6`
+  // when the compared item leaves the rate alone. It used to hide an unchanged rate, but
+  // this line stands in for "Ciclo 1,20s → 1,20s", which never hides, and a figure with
+  // no compared side read as "the comparison is broken" rather than "nothing changed"
+  // (card quNTj8N9nTqACTdvr9x4).
   // Null is the only "hide me" signal — 0 is a real answer (a compare build that cannot
   // attack at all), so the template tests `!== null` rather than truthiness.
   get heroHitsPerSecSim(): number | null {
-    if (!this.isComparing) return null;
-    const sim = pickHitsPerSec(this.totalSummary2, this.hasSelectedChances2);
-
-    return Math.abs(sim - this.heroHitsPerSec) < HITS_PER_SEC_EPSILON ? null : sim;
+    return this.isComparing ? pickHitsPerSec(this.totalSummary2, this.hasSelectedChances2) : null;
   }
 
   // heroPrimaryCurrent/heroPrimarySimulated stay standalone (not folded into the
@@ -637,7 +730,7 @@ export class BattleHudComponent extends ViewState {
 
   /** The popover explains two different averages, so it says which one it is showing. */
   get meanPanelTitle(): string {
-    return this.isCritWeighted ? 'Como a média por crítico é calculada' : 'Como o dano médio é calculado';
+    return this.text(this.isCritWeighted ? 'pop.howCriMean' : 'pop.howMean');
   }
 
   // True when the attack speed caps the achieved Hab./s below what the cast timings
@@ -648,12 +741,21 @@ export class BattleHudComponent extends ViewState {
     return aspdHitsPerSec > 0 && aspdHitsPerSec < castRatePerSec - 1e-5;
   }
 
+  // O teto que vale para esta habilidade. Zero — que as duas leituras acima tratam como
+  // "sem dado de Vel.Atq", ou seja sem teto — para as que o motor isenta por trazerem a
+  // própria pós-conjuração (`AtkSkillModel.ignoreAspdFloor`). Sem isto o painel anunciaria
+  // um teto que o número ao lado dele já não respeita.
+  private aspdCeiling(calcSkill: any, hitPerSecs?: number): number {
+    return calcSkill?.ignoreAspdFloor ? 0 : hitPerSecs || 0;
+  }
+
   get isAspdLimited(): boolean {
-    return this.isAspdLimiting(this.calcSkill?.totalHitPerSec || 0, this.totalSummary?.calc?.hitPerSecs || 0);
+    return this.isAspdLimiting(this.calcSkill?.totalHitPerSec || 0, this.aspdCeiling(this.calcSkill, this.totalSummary?.calc?.hitPerSecs));
   }
 
   get isAspdLimitedSim(): boolean {
-    return this.isAspdLimiting(this.totalSummary2?.calcSkill?.totalHitPerSec || 0, this.totalSummary2?.calc?.hitPerSecs || 0);
+    const calcSkill = this.totalSummary2?.calcSkill;
+    return this.isAspdLimiting(calcSkill?.totalHitPerSec || 0, this.aspdCeiling(calcSkill, this.totalSummary2?.calc?.hitPerSecs));
   }
 
   // Node-graph view of the real per-hit damage formula (see damage-calculator.ts
@@ -676,7 +778,7 @@ export class BattleHudComponent extends ViewState {
     if (!graph) return null;
     const cached = this.graphClusterCache.get(graph);
     if (cached) return cached;
-    const built = { min: buildGraphClusters(graph.min), max: buildGraphClusters(graph.max) };
+    const built = { min: buildGraphClusters(graph.min, this.text), max: buildGraphClusters(graph.max, this.text) };
     this.graphClusterCache.set(graph, built);
     return built;
   }
@@ -816,8 +918,8 @@ export class BattleHudComponent extends ViewState {
       hitPeriod,
       dps: this.heroPrimaryCurrent || 0,
       sumDex2Int1: this.calcSkill?.sumDex2Int1 || 0,
-      aspdHitsPerSec: this.totalSummary?.calc?.hitPerSecs || 0,
-    });
+      aspdHitsPerSec: this.aspdCeiling(this.calcSkill, this.totalSummary?.calc?.hitPerSecs),
+    }, this.text);
   }
 }
 

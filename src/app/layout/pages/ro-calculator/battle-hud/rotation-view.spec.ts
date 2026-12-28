@@ -1,3 +1,6 @@
+import { translate } from 'src/app/core/i18n';
+import { DEFAULT_CATALOG } from 'src/app/i18n';
+import { catalog as en } from 'src/app/i18n/en';
 import { describe, expect, it } from 'vitest';
 import { BASIC_ATTACK_VALUE } from '../../../../core/rotation';
 import { buildRotationView, computeRotationTimeToKill, RotationSkillMeta, toScheduleStep } from './rotation-view';
@@ -28,6 +31,7 @@ const summaryOf = (over: {
   critMax?: number;
   noCriMin?: number;
   noCriMax?: number;
+  accuracy?: number;
 }) => ({
   calcSkill: {
     castPeriod: over.castPeriod ?? 0,
@@ -57,7 +61,7 @@ const summaryOf = (over: {
     skillMaxDamage: over.critMax ?? (over.canCri ? over.criDmg ?? 0 : over.perHit ?? 1000),
     skillMinDamageNoCri: over.noCriMin ?? over.perHit ?? 1000,
     skillMaxDamageNoCri: over.noCriMax ?? over.perHit ?? 1000,
-    skillAccuracy: 100,
+    skillAccuracy: over.accuracy ?? 100,
     skillTotalHit: over.hits ?? 1,
     skillPropertyMultiplier: 1,
     basicDps: over.basicDps ?? 4760, // 2000 per use at 2,38 hits/s
@@ -74,6 +78,9 @@ const atkSkills: RotationSkillMeta[] = [
   { value: 'Solar Kick==7', label: 'Chute Solar Nv7', icon: 2593 },
   { value: 'Sunset Blast==5', label: 'Entardecer Nv5', icon: 5466, levelList: [{ label: 'Entardecer Nv5', value: 'Sunset Blast==5' }] },
 ];
+
+/** The real pt-BR catalog, so an asserted label is the one the row prints. */
+const text = (key: any, params?: any) => translate(DEFAULT_CATALOG, key, params);
 
 describe('toScheduleStep', () => {
   it('keys a skill by name, so its levels share one recarga', () => {
@@ -103,6 +110,7 @@ describe('buildRotationView', () => {
     const value = 'Eternal Slash==5';
     const summary = summaryOf({ perHit: 4500, hits: 4 });
     const result = buildRotationView({
+    text,
       rotation: [value],
       summaryByValue: new Map([[value, summary]]),
       baseSummary: summary,
@@ -114,11 +122,80 @@ describe('buildRotationView', () => {
     expect(result.entries[0].stackCount).toBe(4);
     expect(result.entries[0].damage).toBe(18_000);
   });
+  // Card mkvqph0HW51cDiRaXxKS: Florescer scatters `nível × 4` explosions over random
+  // cells, so the row asks how many landed and the bound follows the tile's own level.
+  it('sizes a scattered skill’s picker by the level the tile is cast at, and names it', () => {
+    const scattered = { minStack: 1, maxStack: (lv: number) => lv * 4, defaultStack: (lv: number) => lv * 4, stackLabelKey: 'rot.hits' as const };
+    const summary = summaryOf({ perHit: 1000, hits: 20 });
+    const view = (value: string, saved?: number) => buildRotationView({
+      text,
+      rotation: [value],
+      summaryByValue: new Map([[value, summary]]),
+      baseSummary: summary,
+      hasSelectedChances: false,
+      atkSkills: [{ value: 'All Bloom==5', values: ['All Bloom==1'], label: 'Florescer Nv5', ...scattered }],
+      rotationStacks: saved === undefined ? undefined : [saved],
+    }).entries[0];
+
+    expect(view('All Bloom==5').stackOptions).toHaveLength(20);
+    expect(view('All Bloom==5').stackCount).toBe(20);
+    expect(view('All Bloom==5').stackLabel).toBe(text('rot.hits'));
+    // The same tile moved down to Nv1 plants four flowers, and a count saved at Nv5
+    // cannot survive the level that allowed it.
+    expect(view('All Bloom==1').stackOptions).toHaveLength(4);
+    expect(view('All Bloom==1', 12).stackCount).toBe(4);
+  });
+
+  it('leaves an accumulation reading "Acúm."', () => {
+    const value = 'Eternal Slash==5';
+    const summary = summaryOf({ perHit: 4500, hits: 4 });
+    const result = buildRotationView({
+      text,
+      rotation: [value],
+      summaryByValue: new Map([[value, summary]]),
+      baseSummary: summary,
+      hasSelectedChances: false,
+      atkSkills: [{ value, label: 'Talho Eterno Nv5', minStack: 1, maxStack: 5, defaultStack: 1 }],
+    });
+
+    expect(result.entries[0].stackLabel).toBe(text('rot.stack'));
+  });
+
+  it('cala as leituras de dano de uma habilidade que não bate', () => {
+    // Esconderijo e Infiltrar entram na rotação pelo tempo que ocupam, não pelo dano
+    // (cards bLnU1DLpGeA2vxQ794I4 e FPpmOoKCq7KzPxV4NUZ3). A linha lia "0" ao lado de um
+    // elemento neutro e de um "Sem crít.", três números sobre um golpe que não acontece.
+    const value = 'Hiding==1';
+    const summary = summaryOf({ perHit: 4500, hits: 1 });
+    const utility = buildRotationView({
+      text,
+      rotation: [value],
+      summaryByValue: new Map([[value, summary]]),
+      baseSummary: summary,
+      hasSelectedChances: false,
+      atkSkills: [{ value, label: 'Esconderijo Nv1', isUtility: true }],
+    });
+
+    expect(utility.entries[0]).toMatchObject({ showsDamage: false, damage: 0, damageRanges: [], requireTxt: '' });
+
+    // Sem a marca, a mesma habilidade volta a relatar o que a cadeia devolveu.
+    const offensive = buildRotationView({
+      text,
+      rotation: [value],
+      summaryByValue: new Map([[value, summary]]),
+      baseSummary: summary,
+      hasSelectedChances: false,
+      atkSkills: [{ value, label: 'Esconderijo Nv1' }],
+    });
+
+    expect(offensive.entries[0]).toMatchObject({ showsDamage: true, damage: 4500 });
+  });
   it('keeps separate accumulation and damage for repeated rotation tiles', () => {
     const value = 'Eternal Slash==5';
     const first = summaryOf({ perHit: 4500, hits: 1 });
     const second = summaryOf({ perHit: 4500, hits: 4 });
     const result = buildRotationView({
+    text,
       rotation: [value, value],
       summaryByValue: new Map([[value, first]]),
       summaryByIndex: new Map([[0, first], [1, second]]),
@@ -138,6 +215,7 @@ describe('buildRotationView', () => {
   ]);
 
   const view = buildRotationView({
+    text,
     rotation: ['Solar Kick==7', 'Sunset Blast==5', 'Solar Kick==7', BASIC_ATTACK_VALUE],
     summaryByValue,
     baseSummary: base,
@@ -167,13 +245,16 @@ describe('buildRotationView', () => {
     };
     const args = { rotation: ['Solar Kick==7'], summaryByValue: new Map([['Solar Kick==7', withProc]]), baseSummary: withProc, atkSkills };
 
-    expect(buildRotationView({ ...args, hasSelectedChances: false }).entries[0].damage).toBeCloseTo(3000, 5);
-    expect(buildRotationView({ ...args, hasSelectedChances: true }).entries[0].damage).toBeCloseTo(4500, 5);
+    expect(buildRotationView({
+    text, ...args, hasSelectedChances: false }).entries[0].damage).toBeCloseTo(3000, 5);
+    expect(buildRotationView({
+    text, ...args, hasSelectedChances: true }).entries[0].damage).toBeCloseTo(4500, 5);
   });
 
   it('keeps the base damage when the effected pass produced nothing', () => {
     // A build with a chance ticked that this skill's own pass never fired.
     const view2 = buildRotationView({
+    text,
       rotation: ['Solar Kick==7'],
       summaryByValue: new Map([['Solar Kick==7', base]]),
       baseSummary: base,
@@ -215,6 +296,7 @@ describe('buildRotationView', () => {
     const magic = summaryOf({ dmgType: 'Magical' });
     const melee = summaryOf({ dmgType: 'Melee' });
     const view3 = buildRotationView({
+    text,
       rotation: ['Solar Kick==7', 'Sunset Blast==5'],
       summaryByValue: new Map([['Solar Kick==7', magic], ['Sunset Blast==5', melee]]),
       baseSummary: melee,
@@ -243,6 +325,7 @@ describe('buildRotationView', () => {
       { value: 'Solar Kick==7', label: 'Chute Solar Nv7', canCri: true },
     ];
     const crit = buildRotationView({
+    text,
       rotation: ['Sunset Blast==5', 'Solar Kick==7'],
       summaryByValue: new Map([
         ['Sunset Blast==5', { ...summaryOf({}), dmg: { ...summaryOf({}).dmg, skillCanCri: true, skillCriRateToMonster: 42.5 } }],
@@ -270,6 +353,7 @@ describe('buildRotationView', () => {
 
   it('zeroes a skill the build cannot cast and lists it as blocked', () => {
     const blockedView = buildRotationView({
+    text,
       rotation: ['Solar Kick==7'],
       summaryByValue: new Map([['Solar Kick==7', summaryOf({ requireTxt: 'twohandSword', perHit: 9999 })]]),
       baseSummary: base,
@@ -283,6 +367,7 @@ describe('buildRotationView', () => {
 
   it('reports no time to kill against an immune target', () => {
     const immune = buildRotationView({
+    text,
       rotation: ['Solar Kick==7'],
       summaryByValue: new Map([['Solar Kick==7', summaryOf({ perHit: 0, hits: 0 })]]),
       baseSummary: summaryOf({ perHit: 0, hits: 0, basicDps: 0 }),
@@ -297,6 +382,7 @@ describe('buildRotationView', () => {
 
   it('handles an empty rotation', () => {
     const empty = buildRotationView({
+    text,
       rotation: [],
       summaryByValue,
       baseSummary: base,
@@ -317,6 +403,7 @@ describe('stall reporting', () => {
   it('never stalls a one-entry rotation on its own recarga', () => {
     const long = summaryOf({ castPeriod: 1, reducedCd: 60, perHit: 1000, hits: 1 });
     const view = buildRotationView({
+    text,
       rotation: ['Solar Kick==7'],
       summaryByValue: new Map([['Solar Kick==7', long]]),
       baseSummary: long,
@@ -333,6 +420,7 @@ describe('stall reporting', () => {
     const slow = summaryOf({ castPeriod: 0.2, reducedAcd: 0.2, reducedCd: 10, perHit: 1000, hits: 1 });
     const quick = summaryOf({ castPeriod: 0.2, reducedAcd: 0.2, reducedCd: 0.2, perHit: 1000, hits: 1 });
     const view = buildRotationView({
+    text,
       rotation: ['Solar Kick==7', 'Sunset Blast==5'],
       summaryByValue: new Map([['Solar Kick==7', slow], ['Sunset Blast==5', quick]]),
       baseSummary: slow,
@@ -349,6 +437,7 @@ describe('crit-weighted rows', () => {
   const viewFor = (over: { canCri?: boolean; criRate?: number }) => {
     const summary = summaryOf({ perHit: 1_114_048, hits: 1, criDmg: 1_760_192, ...over });
     return buildRotationView({
+    text,
       rotation: ['Solar Kick==7'],
       summaryByValue: new Map([['Solar Kick==7', summary]]),
       baseSummary: summary,
@@ -390,6 +479,7 @@ describe('crit-weighted rows', () => {
       critMax: 2200,
     });
     const entry = buildRotationView({
+    text,
       rotation: ['Solar Kick==7'],
       summaryByValue: new Map([['Solar Kick==7', summary]]),
       baseSummary: summary,
@@ -406,6 +496,7 @@ describe('crit-weighted rows', () => {
   it('splits ataque básico into the same two rolls the engine averaged', () => {
     const summary = summaryOf({ basicMin: 1400, basicMax: 1600, basicCriMin: 2900, basicCriMax: 3100, basicCriRate: 40 });
     const entry = buildRotationView({
+    text,
       rotation: [BASIC_ATTACK_VALUE],
       summaryByValue: new Map(),
       baseSummary: summary,
@@ -431,6 +522,7 @@ describe('crit-weighted rows', () => {
   it('shows the min-max roll of a skill that cannot crit', () => {
     const summary = summaryOf({ perHit: 1000, hits: 1, critMin: 900, critMax: 1100 });
     const entry = buildRotationView({
+    text,
       rotation: ['Solar Kick==7'],
       summaryByValue: new Map([['Solar Kick==7', summary]]),
       baseSummary: summary,
@@ -447,6 +539,30 @@ describe('crit-weighted rows', () => {
     const every = viewFor({ canCri: true, criRate: 100 }).entries[0];
 
     expect(every.damageRanges.map((r) => r.kind)).toEqual(['cri']);
+  });
+  it('names the hit chance when the target dodges part of the uses', () => {
+    // Card 6TEgB1eIAGs1iJxxTnWY: Lâminas Destruidoras rolls ~448k on Sapo Cinzento but lands
+    // 15% of the time, so the row's mean (and the 1-use/s DPS) is 15% of that roll. Without
+    // the hit chance on the row the figure read as a broken DPS.
+    const summary = summaryOf({ perHit: 448_764, accuracy: 15 });
+    const entry = buildRotationView({
+      text,
+      rotation: ['Solar Kick==7'],
+      summaryByValue: new Map([['Solar Kick==7', summary]]),
+      baseSummary: summary,
+      hasSelectedChances: false,
+      atkSkills,
+    }).entries[0];
+
+    expect(entry.damage).toBe(67_314);
+    expect(entry.hitRate).toBe(15);
+    expect(entry.hitWeighted).toBe(true);
+  });
+
+  it('leaves the hit chance out when it changes nothing', () => {
+    // Every use crits (crits never miss), or every use lands: nothing to explain.
+    expect(viewFor({ canCri: true, criRate: 100 }).entries[0].hitWeighted).toBe(false);
+    expect(viewFor({ canCri: false, criRate: 0 }).entries[0].hitWeighted).toBe(false);
   });
 });
 
@@ -478,5 +594,136 @@ describe('computeRotationTimeToKill', () => {
   it('reports nothing when nothing can die', () => {
     expect(computeRotationTimeToKill(0, burstCycle())).toBeNull();
     expect(computeRotationTimeToKill(1000, burstCycle({ damage: 0 }))).toBeNull();
+  });
+
+  // The Insurgente the picker opens on: level 99, nothing equipped, one skill in the
+  // rotation, against a 4th-class target. Nine million passes are needed, and the walk
+  // used to take one iteration per pass — twelve seconds of frozen panel for a reading
+  // that is arithmetic. The figures below are the ones that walk would have produced.
+  it('answers in constant time when the rotation barely scratches the target', () => {
+    const chip = burstCycle({ damage: 1, castEnd: 0.5, cycleDuration: 1.5 });
+
+    const start = Date.now();
+    const ttk = computeRotationTimeToKill(9_000_000, chip)!;
+    const spent = Date.now() - start;
+
+    expect(ttk.seconds).toBeCloseTo(8_999_999 * 1.5 + 0.5, 5);
+    expect(ttk.text).toBe('> 24h');
+    expect(spent).toBeLessThan(50);
+  });
+});
+
+/**
+ * The auto-conjurações glued under the tile that fires them.
+ *
+ * The engine decides *whether* a proc fires and what one activation is worth
+ * (consagrado-skill-use-autocasts.spec.ts covers that); what is checked here is the only
+ * reading that needs the rotation — the per-second figure — and the fact that it is kept
+ * out of the cycle the panel reports.
+ */
+describe('buildRotationView glued auto-conjurações', () => {
+  const PROC: any = {
+    key: 'item-491119-5429',
+    skillId: 5429,
+    name: 'Talismã do Jabuti',
+    skillLevel: 4,
+    chance: 50,
+    sourceName: 'Colar Consagrado do Destino',
+    sourceItemId: 491119,
+    expectedDamagePerActivation: 60_000,
+    damageRanges: [{ kind: 'flat', label: 'dano', min: 55_000, max: 65_000 }],
+    canCrit: false,
+    criticalRate: 0,
+    summary: {},
+  };
+
+  /** A 2s cast with nothing else in the rotation: one use, and one cycle, every 2 seconds. */
+  const trigger = 'Talisman of Red Phoenix==5';
+  const view = (casts?: any[], rotation = [trigger]) => buildRotationView({
+    text,
+    rotation,
+    summaryByValue: new Map([[trigger, summaryOf({ castPeriod: 2, perHit: 10_000 })]]),
+    baseSummary: summaryOf({ castPeriod: 2, perHit: 10_000 }),
+    hasSelectedChances: false,
+    atkSkills: [{ value: trigger, label: 'Talismã da Fênix Nv5', icon: 5428 }],
+    autoCastsByIndex: casts ? new Map([[0, casts]]) : undefined,
+  });
+
+  it('hangs the proc off the tile whose use fires it, priced over that tile’s cycle', () => {
+    const [cast] = view([PROC]).entries[0].autoCasts;
+
+    expect(cast).toMatchObject({
+      key: PROC.key,
+      name: 'Talismã do Jabuti',
+      levelLabel: 'Nv4',
+      icon: 5429,
+      chance: 50,
+      sourceName: 'Colar Consagrado do Destino',
+      damage: 60_000,
+      hasDamageSpread: true,
+    });
+    // 50% of 60.000 once every 2s. Not 60.000/2: the chance is what makes it a rate.
+    expect(cast.dps).toBeCloseTo(15_000, 6);
+  });
+
+  it('counts the proc on the use that fired it, so the cycle and the time to kill carry it', () => {
+    const without = view();
+    const with_ = view([PROC]);
+
+    // A proc waits on no timer, so the schedule is the same one — only richer.
+    expect(with_.cycle.cycleDuration).toBeCloseTo(without.cycle.cycleDuration, 6);
+    expect(with_.cycle.damagePerCycle - without.cycle.damagePerCycle).toBeCloseTo(30_000, 6);
+    expect(with_.ttk.seconds).toBeLessThan(without.ttk.seconds);
+    expect(without.entries[0].autoCasts).toEqual([]);
+  });
+
+  it('shares the cycle between the tiles and the procs, one slice each', () => {
+    const rotation = [trigger, BASIC_ATTACK_VALUE];
+    const without = view(undefined, rotation).entries.map((entry) => entry.contributionPercent);
+    const result = view([PROC], rotation);
+    const [fired, basic] = result.entries.map((entry) => entry.contributionPercent);
+    const [cast] = result.entries[0].autoCasts;
+
+    // A tile reports its skill alone, so the proc dilutes the tile it hangs from exactly as
+    // it dilutes every other row — it never swells the one that fires it.
+    expect(fired).toBeLessThan(without[0]);
+    expect(basic).toBeLessThan(without[1]);
+    // Both kinds of row are slices of the same whole, so the column adds up to 100%.
+    expect(fired + basic + cast.contributionPercent).toBeCloseTo(100, 6);
+  });
+
+  it('reports the proc’s own share beside the tile’s, and its rate per second', () => {
+    const result = view([PROC]);
+    const [cast] = result.entries[0].autoCasts;
+
+    // 50% of one 60.000 activation, over everything the cycle deals — to the tenth of a
+    // percent the row prints, which is where the shares are rounded to total exactly 100.
+    expect(cast.contributionPercent).toBeCloseTo(30_000 / result.cycle.damagePerCycle * 100, 1);
+    // With one tile on the card, the tile and its proc are all of the cycle between them.
+    expect(result.entries[0].contributionPercent + cast.contributionPercent).toBeCloseTo(100, 6);
+    // One use every 2s at 50% — and the DPS is that rate against one activation.
+    expect(cast.activationsPerSecond).toBeCloseTo(0.25, 6);
+    expect(cast.dps).toBeCloseTo(cast.activationsPerSecond * cast.damage, 6);
+  });
+
+  it('tags the proc’s rolls in the reader’s language, not the panel’s pt-BR', () => {
+    // core/auto-cast.ts labels its rolls for the Auto-conjuração panel, which hard-codes
+    // Portuguese; the glued row sits between rows that do not, so it relabels by kind.
+    const english = (key: any, params?: any) => translate({ ...DEFAULT_CATALOG, ...en }, key, params);
+    const crit = { ...PROC, damageRanges: [
+      { kind: 'nocri', label: 'sem crít.', min: 1, max: 2 },
+      { kind: 'cri', label: 'crít.', min: 3, max: 4 },
+    ] };
+    const result = buildRotationView({
+      text: english,
+      rotation: [trigger],
+      summaryByValue: new Map([[trigger, summaryOf({ castPeriod: 2 })]]),
+      baseSummary: summaryOf({ castPeriod: 2 }),
+      hasSelectedChances: false,
+      atkSkills: [{ value: trigger, label: 'Talismã da Fênix Nv5' }],
+      autoCastsByIndex: new Map([[0, [crit as any]]]),
+    });
+
+    expect(result.entries[0].autoCasts[0].damageRanges.map((range) => range.label)).toEqual(['no crit', 'crit']);
   });
 });

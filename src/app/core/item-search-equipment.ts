@@ -5,15 +5,24 @@ import { costumeSlotDescriptor } from './costume-slot-descriptor';
 import { DropdownModel } from '../models/dropdown.model';
 import { ItemModel } from '../models/item.model';
 import { isEquipmentEnchant } from '../constants/enchant_item';
+import { Translate, resolveText } from '../i18n';
 
 export type ItemChipLists = Readonly<Record<string, readonly DropdownModel[] | undefined>>;
 
 export interface ItemSearchOpenRequest {
-  position: string;
-  targetKey: string;
+  /** The slot to filter by. Left out when the search is opened by bonus alone. */
+  position?: string;
+  targetKey?: string;
   compare: boolean;
+  /**
+   * Bonus keys to pre-select in the search's own bonus filter, as the Cura panel does
+   * with `healReceived`. Any value of `ITEM_SEARCH_BONUS_OPTIONS`.
+   */
+  bonuses?: readonly string[];
 }
 export interface ItemSearchEquipTarget extends ItemSearchOpenRequest {
+  position: string;
+  targetKey: string;
   label: string;
   chip: Chip;
   options: readonly DropdownModel[];
@@ -61,7 +70,7 @@ export function itemSearchPosition(chip: Chip, descriptor: EquipmentSlotDescript
 
 export function equipmentSearchTargets(slots: readonly EquipmentSlotDescriptor[], model: Record<string, any>,
   derivations: Record<string, SlotDerivation>, lists: ItemChipLists, items: Record<number, ItemModel>,
-  compare = false, comparing: ReadonlySet<string> = new Set(), showAmmo = false): ItemSearchEquipTarget[] {
+  text: Translate, compare = false, comparing: ReadonlySet<string> = new Set(), showAmmo = false): ItemSearchEquipTarget[] {
   return slots.flatMap(original => {
     const descriptor = costumeSlotDescriptor(original, items[model[original.key]]);
     const derivation = derivations[descriptor.key];
@@ -73,7 +82,8 @@ export function equipmentSearchTargets(slots: readonly EquipmentSlotDescriptor[]
         const options = itemChipOptions(chip, descriptor, derivation, lists, items);
         if (!options.length) return [];
         return [{ position, targetKey: itemSearchTargetKey(chip, compare), chip, options, compare,
-          label: chip.kind === 'item' ? descriptor.label : descriptor.label + ' · ' + chip.placeholder }];
+          label: chip.kind === 'item' ? text(descriptor.labelKey)
+            : text(descriptor.labelKey) + ' · ' + resolveText(text, chip.placeholder) }];
       });
   });
 }

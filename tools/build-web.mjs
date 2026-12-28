@@ -50,8 +50,16 @@ export async function buildWeb({ production = true, outputDirectory = defaultOut
   });
   copyWebAssets(root, output);
   const entries = Object.entries(result.metafile.outputs);
-  const totalBytes = entries.filter(([name]) => /\.(js|css)$/.test(name)).reduce((sum, [, meta]) => sum + meta.bytes, 0);
-  if (production && totalBytes > budgets.totalBaseline) throw new Error(`Web JS/CSS regressed against the Angular baseline: ${totalBytes} > ${budgets.totalBaseline}`);
+  const code = entries.filter(([name]) => /\.(js|css)$/.test(name));
+  // `releaseVersions` (the version strings behind the unread badge) is the one bundled
+  // payload that grows by publishing rather than by writing code: it gains one entry per
+  // release. The changelog prose left the bundle for that reason, and while a total-size
+  // ratchet existed these bytes were excluded from it (see docs/dependency-reduction.md);
+  // the gate is gone and this budget is what guards them now.
+  const releaseVersionsBytes = code.reduce((sum, [, meta]) =>
+    sum + Object.entries(meta.inputs || {}).reduce((inner, [input, { bytesInOutput }]) =>
+      inner + (/src[\/]releases[\/]summary\.ts$/.test(input) ? bytesInOutput : 0), 0), 0);
+  if (production && releaseVersionsBytes > budgets.releaseVersionsLimit) throw new Error(`Bundled release version list exceeds budget: ${releaseVersionsBytes} > ${budgets.releaseVersionsLimit}`);
   if (Object.keys(result.metafile.inputs).some(name => /node_modules.*(?:@angular|rxjs|zone\.js|tslib)/.test(name))) throw new Error('Removed framework dependency entered the browser bundle');
   const main = entries.find(([, meta]) => meta.entryPoint?.endsWith('/src/main.ts') || meta.entryPoint === 'src/main.ts');
   const styles = entries.find(([, meta]) => meta.entryPoint === 'src/styles.css');

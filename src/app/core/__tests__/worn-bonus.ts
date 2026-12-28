@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { PetLoyalty } from 'src/app/constants';
 import { CharacterBase } from 'src/app/jobs';
 import { createMainModel } from 'src/app/utils';
 import { equipStatusOf, makeCalculator } from './make-calculator';
@@ -32,6 +33,8 @@ export interface Worn {
   weaponCard?: number;
   /** Sockets 1-4 of the weapon, for the sets whose partners are all weapon cards. */
   weaponCards?: number[];
+  /** Enchant slots of the weapon, by enchant item id. */
+  weaponEnchants?: number[];
   headUpper?: number;
   headUpperRefine?: number;
   headUpperGrade?: string;
@@ -51,8 +54,12 @@ export interface Worn {
   bootCard?: number;
   accRight?: number;
   accRightCard?: number;
+  /** Enchant slots 1-3 of the right accessory, by enchant item id. */
+  accRightEnchants?: number[];
   accLeft?: number;
   accLeftCard?: number;
+  /** Enchant slots 1-3 of the left accessory, by enchant item id. */
+  accLeftEnchants?: number[];
   garment?: number;
   garmentRefine?: number;
   garmentGrade?: string;
@@ -63,6 +70,10 @@ export interface Worn {
   shieldCard?: number;
   /** Base attributes, for the cards gated on one ("FOR base 80 ou mais:"). */
   stats?: Partial<Record<'str' | 'agi' | 'vit' | 'int' | 'dex' | 'luk', number>>;
+  /** Pet egg id, for the combos that pair a piece of gear with a summoned pet. */
+  pet?: number;
+  /** Intimacy of that pet. Left out, the engine applies its own default, Alta. */
+  petLoyalty?: PetLoyalty;
   /** Base level, for the cards gated on it ("Nv. base 100 ou maior:"). Defaults to 200. */
   level?: number;
   /** The character wearing all this, for the cards gated on a class lineage. */
@@ -81,6 +92,12 @@ export function wornBonus(worn: Worn): Record<string, number> {
     model.weapon = worn.weapon;
     model.weaponRefine = worn.weaponRefine ?? 0;
     if (worn.weaponGrade) model.weaponGrade = worn.weaponGrade;
+    // Enchants ride the same slot. The weapon's fields are 0-based, unlike the head and
+    // boot ones below — `weaponEnchant0` is the first slot the UI shows.
+    (worn.weaponEnchants ?? []).forEach((enchant, i) => {
+      items[enchant] = db[enchant];
+      model[`weaponEnchant${i}`] = enchant;
+    });
   }
   if (worn.weaponCard) {
     items[worn.weaponCard] = withSlot(worn.weaponCard, 6, 0);
@@ -140,6 +157,11 @@ export function wornBonus(worn: Worn): Record<string, number> {
   if (worn.accRight) {
     items[worn.accRight] = withSlot(worn.accRight, 2, 510);
     model.accRight = worn.accRight;
+    // Enchants ride the same slot, one model field per position (1-based, like the UI).
+    (worn.accRightEnchants ?? []).forEach((enchant, i) => {
+      items[enchant] = db[enchant];
+      model[`accRightEnchant${i + 1}`] = enchant;
+    });
   }
   if (worn.accRightCard) {
     items[worn.accRightCard] = withSlot(worn.accRightCard, 6, 0);
@@ -148,6 +170,10 @@ export function wornBonus(worn: Worn): Record<string, number> {
   if (worn.accLeft) {
     items[worn.accLeft] = withSlot(worn.accLeft, 2, 511);
     model.accLeft = worn.accLeft;
+    (worn.accLeftEnchants ?? []).forEach((enchant, i) => {
+      items[enchant] = db[enchant];
+      model[`accLeftEnchant${i + 1}`] = enchant;
+    });
   }
   if (worn.accLeftCard) {
     items[worn.accLeftCard] = withSlot(worn.accLeftCard, 6, 0);
@@ -172,6 +198,14 @@ export function wornBonus(worn: Worn): Record<string, number> {
   if (worn.shieldCard) {
     items[worn.shieldCard] = withSlot(worn.shieldCard, 6, 0);
     model.shieldCard = worn.shieldCard;
+  }
+  // The egg goes in without `withSlot`: a pet record already carries the type/subtype its
+  // model slot expects. The tier is only written when a spec names one, so an unset
+  // `petLoyalty` keeps whatever default the engine applies.
+  if (worn.pet) {
+    items[worn.pet] = db[worn.pet];
+    model.pet = worn.pet;
+    if (worn.petLoyalty) model.petLoyalty = worn.petLoyalty;
   }
 
   return equipStatusOf(makeCalculator(items, worn.cls), model);

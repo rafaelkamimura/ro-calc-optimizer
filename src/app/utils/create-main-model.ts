@@ -42,6 +42,25 @@ export const createMainModel = (): MainModel => ({
   // An array default, so setModelByJSONString's array branch restores it and
   // share-codec's dropDefaults leaves an empty rotation out of the token.
   rotation: [],
+  // Array and number defaults for the same two reasons `rotation` is an array one:
+  // setModelByJSONString restores them, and share-codec's dropDefaults leaves a build
+  // with a single rotation out of the token entirely.
+  rotationTabs: [],
+  rotationTab: 0,
+  // Listed for the same reason `rotation` is: normalizeSavedModel only restores keys it
+  // finds here, so without this line the per-tile counts were written to the token and to
+  // the autosave and then dropped on the way back in — a single-tab build reopened with
+  // every tile back at its default. Card mkvqph0HW51cDiRaXxKS.
+  rotationStacks: [],
+  // The Cura panel's rotation, strip and target field. Array and number defaults for the
+  // reasons above: restored on load, and absent from the token of every build that never
+  // touched them — which is every build outside the ArchBishop line.
+  healRotation: [],
+  healRotationStacks: [],
+  healRotationTabs: [],
+  healRotationTab: 0,
+  healTargetReceived: 0,
+  healTargetMaxHp: 0,
   skillStacks: {},
   autoCastSelections: {},
   rawOptionTxts: [],

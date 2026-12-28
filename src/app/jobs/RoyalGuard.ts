@@ -5,6 +5,7 @@ import { ElementType } from '../constants/element-type.const';
 import { WeaponTypeName } from '../constants';
 import { AdditionalBonusInput, InfoForClass } from '../models/info-for-class.model';
 import { ShieldSpellFn } from '../constants/share-active-skills';
+import { addBonus, floor, genSkillList, sortSkill } from '../utils';
 
 /** Every level of a skill, for the level picker in the UI. */
 const levelList = (name: string, maxLv = 10) =>
@@ -82,6 +83,38 @@ const jobBonusTable: Record<number, [number, number, number, number, number, num
   69: [8, 3, 8, 10, 8, 3],
   70: [9, 3, 9, 10, 9, 3],
 };
+
+/**
+ * The two Royal Guard support buffs, inherited by the Guardião Imperial. The client
+ * tabulates only the Rage Point chance/limit and Prestige's duration, never the DEF or
+ * the HP, so the magnitudes come from bROWiki — the per-level tables, and the reason
+ * Prestige's DEF is computed instead of tabulated, are pinned in
+ * `RoyalGuard.vanguard-support-buffs.spec.ts`.
+ *
+ * Deliberately not modelled, for want of anywhere to put them: the Rage Points (their
+ * only consumer, Retribuição da Vanguarda, is not an atk skill here), Prestige's chance
+ * to block magic (a random avoid, not a modifier), the SP drain, and the Formação Real
+ * exclusivity — Banding is not modelled either, so there is nothing to exclude against.
+ *
+ * Sorted here with the very comparator the base getter applies, because these are
+ * appended past that pass (see `activeSkills` below) and would otherwise be the only
+ * level dropdowns in the panel ordered differently from their neighbours.
+ */
+const VANGUARD_SUPPORT_BUFFS: ActiveSkillModel[] = [
+  {
+    name: 'Vanguard Force',
+    label: 'Vanguard Force',
+    inputType: 'dropdown',
+    dropdown: genSkillList(5, (lv) => ({ hpPercent: lv * 3, defPercent: lv * 2 })).sort(sortSkill),
+  },
+  {
+    // No static bonus: the DEF is base-level scaled, applied in setAdditionalBonus.
+    name: 'Prestige',
+    label: 'Prestige',
+    inputType: 'dropdown',
+    dropdown: genSkillList(5).sort(sortSkill),
+  },
+];
 
 export class RoyalGuard extends Paladin {
   protected override CLASS_NAME = ClassName.RoyalGuard;
@@ -186,9 +219,22 @@ export class RoyalGuard extends Paladin {
       },
     },
     {
+      /**
+       * One entry, not two — reported by Cctavio, who saw "Disparo Perfurante" twice in the
+       * rotation picker, each row with a different damage. There is only one Disparo
+       * Perfurante in the game: the client's own table is 120% per level + (FOR x level)%
+       * (skill 2307, client of 28/10/2026), which is the formula below. The second entry
+       * carried the pre-rebalance 50% per level under the same `name`, so both rows
+       * localized to the same pt-BR label and nothing on screen told them apart.
+       *
+       * `[Improved] Cannon Spear==5` stays as an alias so a share link or a saved
+       * simulation built on the old entry still resolves here — the same treatment Toque do
+       * Oblívio, Lança do Destino and Aegis Inferi in this same list already get.
+       */
       name: 'Cannon Spear',
       label: 'Cannon Spear Lv5',
       value: 'Cannon Spear==5',
+      values: ['[Improved] Cannon Spear==5'],
       acd: 0,
       fct: 0,
       vct: 0,
@@ -200,27 +246,6 @@ export class RoyalGuard extends Paladin {
         const baseLevel = model.level;
         const { totalStr } = status;
 
-        if (this.isSkillActive('Grand Judgement')) {
-          return skillLevel * (200 + totalStr) * (baseLevel / 100);
-        }
-
-        return skillLevel * (50 + totalStr) * (baseLevel / 100);
-      },
-    },
-    {
-      name: 'Cannon Spear',
-      label: '[Improved] Cannon Spear Lv5',
-      value: '[Improved] Cannon Spear==5',
-      acd: 0,
-      fct: 0,
-      vct: 0,
-      cd: 1.7,
-      canCri: true,
-      criDmgPercentage: 0.5,
-      formula: (input: AtkSkillFormulaInput): number => {
-        const { model, skillLevel, status } = input;
-        const baseLevel = model.level;
-        const { totalStr } = status;
         if (this.isSkillActive('Grand Judgement')) {
           return skillLevel * (200 + totalStr) * (baseLevel / 100);
         }
@@ -229,6 +254,17 @@ export class RoyalGuard extends Paladin {
       },
     },
     {
+      /**
+       * Aegis Inferi não é segurada pela VelAtq — card tQu6cQrmdmxtWDyUKgRI, reportado
+       * por Hatakashi. O motivo é a pós-conjuração de 1 segundo que a habilidade tem:
+       * o tempo de movimento de ataque só entra quando a habilidade não traz pós-conjuração
+       * própria, e aqui ela traz. Com redução de recarga suficiente o ciclo da habilidade
+       * fica menor que 1/VelAtq, e era aí que o piso aparecia onde não devia.
+       *
+       * A mesma leitura valeria para qualquer habilidade com pós-conjuração própria, mas
+       * mudar todas de uma vez é outra conversa e sem relato que a sustente — ver
+       * `AtkSkillModel.ignoreAspdFloor` e a lista fechada em `rotation-aspd-floor.spec.ts`.
+       */
       name: 'Earth Drive',
       label: 'Earth Drive Lv5',
       value: 'Earth Drive==5',
@@ -237,6 +273,7 @@ export class RoyalGuard extends Paladin {
       fct: 0,
       vct: 1,
       cd: 2.5,
+      ignoreAspdFloor: true,
       isMelee: true,
       hit: 5,
       formula: (input: AtkSkillFormulaInput): number => {
@@ -461,20 +498,8 @@ export class RoyalGuard extends Paladin {
   }
 
   override setAdditionalBonus(params: AdditionalBonusInput) {
-    const { totalBonus, weapon } = params;
+    const { totalBonus, weapon, model } = params;
     const { typeName } = weapon.data;
-
-    const { masteryAtks, equipAtks } = this.bonuses;
-
-    const prefixCondition = `${typeName}_`;
-    for (const [_skillName, bonus] of Object.entries({ ...(masteryAtks || {}), ...(equipAtks || {}) })) {
-      for (const [attr, value] of Object.entries(bonus)) {
-        if (attr.startsWith(prefixCondition)) {
-          const actualAttr = attr.replace(prefixCondition, '');
-          totalBonus[actualAttr] += value;
-        }
-      }
-    }
 
     if (this.isSkillActive('Ride Peco')) {
       totalBonus.decreaseSkillAspdPercent = (totalBonus.decreaseSkillAspdPercent || 0) + (50 - this.learnLv('Cavalier Mastery') * 10);
@@ -496,6 +521,26 @@ export class RoyalGuard extends Paladin {
       totalBonus.aspdPercent = (totalBonus.aspdPercent || 0) + 10;
     }
 
+    // Prestígio Divino's DEF is the only part of the two Vanguard buffs that cannot be
+    // tabulated: bROWiki gives it as [(lv x 15) + (Aura Sagrada lv x 10)] x (base lv / 100),
+    // and a dropdown bonus is a plain value with no access to the model. Aura Sagrada is
+    // CR_DEFENDER, which no class models, so its term is 0.
+    const prestigeLv = this.activeSkillLv('Prestige');
+    if (prestigeLv > 0) {
+      addBonus(totalBonus, 'def', floor(prestigeLv * 15 * (model.level / 100)));
+    }
+
     return totalBonus;
+  }
+
+  // Appended after the final job's catalog so every legacy Guardião Real / Guardião
+  // Imperial positional save keeps its indices, as AssassinCross does for Sonic Blow.
+  override get activeSkills() {
+    return [...super.activeSkills, ...VANGUARD_SUPPORT_BUFFS];
+  }
+
+  override matchesSavedSkillCount(kind: 'active' | 'passive', count: number | undefined): boolean {
+    const current = (kind === 'active' ? this.activeSkills : this.passiveSkills).length;
+    return count === current || (kind === 'active' && count === current - VANGUARD_SUPPORT_BUFFS.length);
   }
 }

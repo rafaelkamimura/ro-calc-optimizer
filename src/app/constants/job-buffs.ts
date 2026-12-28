@@ -1,8 +1,8 @@
 import { ActiveSkillModel } from '../jobs/_character-base.abstract';
 import { ElementType } from './element-type.const';
-import { BragisPoemFn, DarkClawFn, ShieldSpellFn, SwingDanceFn } from './share-active-skills';
+import { BragisPoemFn, DarkClawFn, GloriaFn, ImproveConcentrationFn, ShieldSpellFn, SuffragiumFn, SwingDanceFn } from './share-active-skills';
 import { ArtistPartyBuffs } from './artist-party-buffs';
-import { ArgutusTelumBuff, ArgutusVitaBuff, LaudaAgnusBuff, LaudaRamusBuff, PresensAciesBuff } from './cleric-party-buffs';
+import { ArgutusTelumBuff, ArgutusVitaBuff, LaudaAgnusBuff, LaudaRamusBuff, PresensAciesBuff, SacramentumBuff } from './cleric-party-buffs';
 
 const JobBuffsList: ActiveSkillModel[] = [
   {
@@ -39,11 +39,31 @@ const JobBuffsList: ActiveSkillModel[] = [
     ],
   },
   {
+    // Party-wide, like Bênção above: "para todos do grupo que estão na tela do usuário".
+    // The client table (skill id 33) and bROWiki agree on both columns — DEF +5% and HP máx.
+    // +50 per level. The DEF column is the VIT-derived portion only ("DEF proveniente da
+    // VIT", which bROWiki spells out as a note), so it is `softDefPercent` and not `def`.
+    // https://browiki.org/wiki/Angelus
+    name: 'Angelus',
+    label: 'Angelus',
+    icon: 33,
+    inputType: 'dropdown',
+    dropdown: [
+      { label: '-', value: 0, isUse: false },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        label: `Nv ${i + 1}`,
+        value: i + 1,
+        isUse: true,
+        bonus: { softDefPercent: (i + 1) * 5, hp: (i + 1) * 50 },
+      })),
+    ],
+  },
+  {
     name: 'Impositio Manus',
     label: 'Impositio 5',
     inputType: 'selectButton',
     dropdown: [
-      { label: 'Sim', isUse: true, value: 5, bonus: { atk: 25, matk: 25 } },
+      { label: 'Sim', isUse: true, value: 5, bonus: { weaponAtk: 25, matk: 25 } },
       { label: 'Não', isUse: false, value: 0 },
     ],
   },
@@ -165,7 +185,7 @@ const JobBuffsList: ActiveSkillModel[] = [
     name: 'Crazy Uproar',
     label: 'Grito de Guerra',
     inputType: 'selectButton',
-    isMasteryAtk: true,
+    isEquipAtk: true,
     dropdown: [
       { label: 'Sim', value: 1, skillLv: 1, isUse: true, bonus: { str: 4, atk: 30 } },
       { label: 'Não', value: 0, isUse: false },
@@ -173,6 +193,13 @@ const JobBuffsList: ActiveSkillModel[] = [
   },
   LaudaAgnusBuff,
   LaudaRamusBuff,
+  SacramentumBuff,
+  // Each of these is cast by a class of its own as well as received from a party, so the
+  // same factory feeds this list and that class's own list; `supersededBuffNames` is what
+  // keeps the Sacerdote line and the Arqueiro line from being offered the row twice.
+  GloriaFn(),
+  SuffragiumFn(),
+  ImproveConcentrationFn(),
   {
     name: 'Adrenaline Rush',
     label: 'Adrenalina 5',
@@ -234,14 +261,15 @@ const JobBuffsList: ActiveSkillModel[] = [
     ],
   },
   {
-    // Defensive soul (DEF/MDEF, unbreakable equipment) — no offensive effect to model.
+    // Level 5, like the other souls. The client description of skill 2596 gives
+    // DEF +60 and DEFM +20 at Nv 1, rising to DEF +300 and DEFM +40 at Nv 5.
     name: 'Golem Soul',
     label: 'Espírito do Golem',
     icon: 2596,
     exclusiveGroup: 'soul',
     inputType: 'selectButton',
     dropdown: [
-      { label: 'Sim', isUse: true, value: 1, bonus: {} },
+      { label: 'Sim', isUse: true, value: 1, bonus: { def: 300, mdef: 40 } },
       { label: 'Não', isUse: false, value: 0 },
     ],
   },
@@ -314,11 +342,11 @@ const JobBuffsList: ActiveSkillModel[] = [
     // Vulcão / Dilúvio / Furacão (SA_VOLCANO 285, SA_DELUGE 286, SA_VIOLENTGALE 287) — the
     // Sage-line ground fields, one picker because "Apenas 1 magia de terreno pode estar ativa
     // por vez" (bROWiki). Everyone standing in the field deals +10/14/17/19/20% physical and
-    // magical damage of its element: rAthena's renewal battle_attr_fix does
-    // `ratio += val3` on the attacker's status, the same property-modifier stage the target
-    // debuffs below use (see getElementResistReduction). The side effect is the client's
-    // table: Vulcão ATQ and ATQM +10…30 (rAthena `5 + 5 × lv`), Dilúvio HP máx. +5…15%,
-    // Furacão Esquiva +3…15. Tracker card 7eJx6XNmTPFTuRdYzv4L.
+    // magical damage of its element. It multiplies the property modifier the target debuffs
+    // below add to, where rAthena's renewal battle_attr_fix adds to it (`ratio += val3`): see
+    // getPropertyMultiplier. The side effect is the client's table: Vulcão ATQ and ATQM +10…30
+    // (rAthena `5 + 5 × lv`), Dilúvio HP máx. +5…15%, Furacão Esquiva +3…15. Tracker card
+    // 7eJx6XNmTPFTuRdYzv4L.
     name: '_Sage_Field',
     label: 'Terreno Mágico',
     icon: 285,
@@ -366,6 +394,29 @@ const JobBuffsList: ActiveSkillModel[] = [
       { label: 'Vento Nv 3', isUse: true, value: 33, icon: 2467, bonus: { acd_magic_wind: 50, insignia_ratio_wind: 25 } },
       { label: 'Terra Nv 2', isUse: true, value: 42, icon: 2468, bonus: { atkPercent: 10, hp: 500, def: 50, propertyAtk: ElementType.Earth } },
       { label: 'Terra Nv 3', isUse: true, value: 43, icon: 2468, bonus: { sp: 50, mdef: 50, insignia_ratio_earth: 25 } },
+    ],
+  },
+  {
+    // Geleira — the 15-minute state Cacos de Gelo (AG_CRYSTAL_IMPACT 5225) puts on the
+    // Arch Mage and every party member standing in the area when it is cast under
+    // Potencializar Magia Nv1. The client's own description of 5225 is the whole table:
+    // "Geleira: DEF +300, DEFM +100, dano mágico de Água +30%, resistência a Água +30%".
+    // The English and Spanish clients repeat the same four numbers, the Spanish one naming
+    // the state [Glaciar]. Plain "dano mágico de Água" is the character's own-element stage
+    // (`m_my_element_water`, see calcMagicalSkillDamage), not "contra oponentes de Água";
+    // the resistance is the defender-side `subele_water`, which the reduction panel reads.
+    //
+    // Received buff and nothing else: the state outlives the cast and does not follow the
+    // Potencializar Magia level chosen afterwards, so an Arch Mage who cast it himself ticks
+    // this same row — the only place the +30% comes from, since Climax Nv1 only suppresses
+    // the Cacos de Gelo damage and grants no bonus of its own.
+    name: '_Geleira',
+    label: 'Geleira',
+    icon: 5225,
+    inputType: 'selectButton',
+    dropdown: [
+      { label: 'Sim', isUse: true, value: 1, bonus: { def: 300, mdef: 100, m_my_element_water: 30, subele_water: 30 } },
+      { label: 'Não', isUse: false, value: 0 },
     ],
   },
   {
@@ -469,6 +520,22 @@ const JobBuffsList: ActiveSkillModel[] = [
     isDebuff: true,
     dropdown: [
       { label: 'Sim', isUse: true, value: 10, bonus: { oratio: 20 } },
+      { label: 'Não', isUse: false, value: 0 },
+    ],
+  },
+  {
+    // Lex Aeterna (AL/PR 78) — "Permite que um alvo receba o dobro de dano no próximo
+    // ataque, cancelando o efeito de Lex Aeterna logo em seguida." Physical and magical
+    // alike, bosses included; rAthena doubles the finished damage of that one attack
+    // (battle_calc_damage, `damage *= 2`) and ends the status. See _getLexAeternaMultiplier
+    // for what "one attack" means to the numbers shown here.
+    name: 'Lex Aeterna',
+    label: 'Lex Aeterna',
+    icon: 78,
+    inputType: 'selectButton',
+    isDebuff: true,
+    dropdown: [
+      { label: 'Sim', isUse: true, value: 1, bonus: { lexAeterna: 1 } },
       { label: 'Não', isUse: false, value: 0 },
     ],
   },
@@ -594,8 +661,8 @@ const JobBuffsList: ActiveSkillModel[] = [
     inputType: 'selectButton' as const,
     isDebuff: true,
     dropdown: [
-      { label: 'Não', isUse: false, value: 0 },
       { label: 'Sim', isUse: true, value: 1, bonus: { [bonusKey]: 50 } },
+      { label: 'Não', isUse: false, value: 0 },
     ],
   })),
   {
@@ -638,19 +705,6 @@ const JobBuffsList: ActiveSkillModel[] = [
       { label: 'Não', value: 0, isUse: false },
     ],
   },
-  // {
-  //   name: 'Climax',
-  //   label: 'Climax',
-  //   inputType: 'dropdown',
-  //   dropdown: [
-  //     { label: '-', value: 0, isUse: false },
-  //     { label: 'Nv 1', value: 1, isUse: true, bonus:{def: 300, mdef: 100, m_my_element_water: 30} },
-  //     { label: 'Nv 2', value: 2, isUse: true },
-  //     { label: 'Nv 3', value: 3, isUse: true },
-  //     { label: 'Nv 4', value: 4, isUse: true },
-  //     { label: 'Nv 5', value: 5, isUse: true },
-  //   ],
-  // },
 ];
 
 // Buffs first, monster debuffs last (stable within each group).
