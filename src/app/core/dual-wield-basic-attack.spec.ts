@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Shiranui } from '../jobs';
 import { createMainModel } from '../utils';
+import { ElementType } from '../constants/element-type.const';
+import { JobBuffs } from '../constants/job-buffs';
 import { Calculator } from './calculator';
 import { CalculatorController } from './calculator-controller';
 
@@ -50,9 +52,11 @@ interface Build {
   skill?: string;
   /** The ShadowCross recording's own version; `undefined` is the current game. */
   version?: 'pre-rebalance';
+  /** Party buffs and target debuffs switched on, by name. */
+  buffs?: string[];
 }
 
-function sim({ weapon = LAMINA_DECADENTE, offHand, offHandRefine = 4, rightMastery = 5, leftMastery = 5, skill = '', version }: Build) {
+function sim({ weapon = LAMINA_DECADENTE, offHand, offHandRefine = 4, rightMastery = 5, leftMastery = 5, skill = '', version, buffs = [] }: Build) {
   const cls: any = new Shiranui();
   const levels: Record<string, number> = {
     'Righthand Mastery': rightMastery,
@@ -75,7 +79,8 @@ function sim({ weapon = LAMINA_DECADENTE, offHand, offHandRefine = 4, rightMaste
   const calc = new Calculator().setMasterItems(items).setHpSpTable(hpSpTable).setClass(cls);
   calc.loadItemFromModel(model);
   new CalculatorController().runChain(calc, {
-    monster: DUMMY, ...bonuses, buffEquips: {}, buffMasterys: {}, consumeData: [],
+    monster: DUMMY, ...bonuses, buffMasterys: {}, consumeData: [],
+    buffEquips: Object.fromEntries(buffs.map((name) => [name, JobBuffs.find((b) => b.name === name)!.dropdown.find((d) => d.isUse)!.bonus])),
     extraOptionScripts: [], selectedAtkSkill: skill, selectedChances: [], usedHpL: false,
   } as any);
 
@@ -237,4 +242,44 @@ describe('the off hand pays P.ATQ and S.ATQM', () => {
     expect(dual.sMatk).toBe(alone.sMatk);
   });
 
+});
+
+/** The panel's ATQ row owns the "Base (arma/atributos/outros)" line and is found by its exact
+ *  keys (`statOriginFor`, pinned in stats-summary.spec.ts), so the graph's node asks for the same. */
+it('the ATQ node of the formula graph asks for the keys of the ATQ row of the panel', () => {
+  const node = sim({ skill: '' }).basicFormulaGraph.max.nodes.find((n: any) => n.id === 'atk');
+
+  expect(node.keys).toEqual(['atk', 'weaponAtk']);
+});
+
+/**
+ * The Insígnia under the target pays on the element of the strike, and each hand has its own:
+ * a Fogo dagger in the main hand must not carry the plain one in the off hand with it.
+ */
+describe('an Insígnia under the target reads the element of each hand', () => {
+  /** Illusion Bazerald, a dagger of the Fogo element. */
+  const FIRE_DAGGER = 28762;
+  const EARTH_INSIGNIA = '_Sorcerer_Insignia_Target_4';
+
+  it('Insígnia da Terra raises the Fogo main hand by half and leaves the Neutro off hand alone', () => {
+    const build = { weapon: FIRE_DAGGER, offHand: FACA_DE_TESTES };
+    const plain = sim(build);
+    const lit = sim({ ...build, buffs: [EARTH_INSIGNIA] });
+
+    expect(plain.offHandPropertyAtk).toBe(ElementType.Neutral);
+    expect(lit.basicMaxDamage / plain.basicMaxDamage).toBeCloseTo(1.5, 2);
+    expect(lit.offHandMaxDamage).toBe(plain.offHandMaxDamage);
+    expect(lit.offHandCriMaxDamage).toBe(plain.offHandCriMaxDamage);
+  });
+
+  it('and the other way around, with the Fogo dagger in the off hand', () => {
+    const build = { weapon: FACA_DE_TESTES, offHand: FIRE_DAGGER };
+    const plain = sim(build);
+    const lit = sim({ ...build, buffs: [EARTH_INSIGNIA] });
+
+    expect(plain.offHandPropertyAtk).toBe(ElementType.Fire);
+    expect(lit.basicMaxDamage).toBe(plain.basicMaxDamage);
+    expect(lit.offHandMaxDamage / plain.offHandMaxDamage).toBeCloseTo(1.5, 2);
+    expect(lit.offHandCriMaxDamage / plain.offHandCriMaxDamage).toBeCloseTo(1.5, 2);
+  });
 });

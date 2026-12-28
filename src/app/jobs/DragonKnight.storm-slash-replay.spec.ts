@@ -49,7 +49,17 @@ import { DragonKnight } from './DragonKnight';
  *    doubling, seen later on the same dummy, is exactly 2×. The proc is not modelled and
  *    the ratio is pinned as an observation.
  *
+ *  - **The crowded half measures the debuffs.** The packets used, at 443–460 s and 653–718 s,
+ *    share one status window (ATQ 991, ATQ Equip. 1259: the second window plus Grito de Guerra
+ *    and Força Violenta) while the dummy goes through Sismo, Garra Sombria and Cometa, alone and
+ *    together. Garra over Sismo is ×2,1667: the two add their raw
+ *    multipliers. Garra under Cometa is ×1,75: Cometa is not in that sum. Grito de Guerra and
+ *    Impositio Manus both show in ATQ Equip., +30 and +25. Last describe of this file.
+ *
  * Still open, in order of size:
+ *
+ *  - Cometa itself reads ×1,385 with Água on this Fire Lv1 dummy and the engine gives ×1,345, 3%
+ *    short. The packets that have it read 2,1% over the engine, which is 0,9% over without it.
  *
  *  - A third plateau (225–255 s, 8 identical packets at 70.549.505) sits 4,6% above the
  *    48-packet plateau of the second window with an identical buff list and an identical
@@ -199,6 +209,26 @@ const tally = (xs: number[]) => {
   return [...m].sort((a, b) => b[1] - a[1]);
 };
 
+const EFST_DARK_CLAW = 730;
+const EFST_COMET = 1142;
+const EFST_QUAKE = 1402;
+
+/** The Sismo / Garra Sombria / Cometa icons lit on the dummy at `t`, and Lex Aeterna's. */
+function dummyAt(t: number): number[] {
+  const on = new Map<number, any>();
+  for (const e of replay.statusEvents) {
+    if (e.aid !== dummy || e.time > t) continue;
+    if (e.isOn) on.set(e.statusId, e); else on.delete(e.statusId);
+  }
+  return [EFST_LEX_AETERNA, EFST_DARK_CLAW, EFST_COMET, EFST_QUAKE].filter((id) => {
+    const e = on.get(id);
+    return e && (!(e.totalMs > 0 && e.totalMs !== 9999) || e.time + e.leftMs >= t);
+  });
+}
+
+/** 443–460 s and 653–718 s: STATE_3 plus Grito de Guerra and Força Violenta, on a busy dummy. */
+const STATE_CROWDED = { actives: STATE_3.actives, buffs: { ...STATE_3.buffs, 'Crazy Uproar': 1, 'Power Thrust': 5 } };
+
 describe('Cavaleiro Draconiano — Dilacerar in a 45-buff recording (GvfWS5eND5)', () => {
   it('imports the build the card describes, traits included', () => {
     const { model, summary }: any = replayToModel(replay, items);
@@ -304,5 +334,69 @@ describe('Cavaleiro Draconiano — Dilacerar in a 45-buff recording (GvfWS5eND5)
     const late = tally(packetsIn(653_000, 669_000));
     expect(late[0]).toEqual([620_972_200, 10]);
     expect(late.some(([v]) => v === 310_486_100)).toBe(true);
+  });
+});
+
+describe('Cavaleiro Draconiano — Sismo, Garra Sombria and Cometa on the same dummy', () => {
+  const [LEX, CLAW, COMET, QUAKE] = [EFST_LEX_AETERNA, EFST_DARK_CLAW, EFST_COMET, EFST_QUAKE];
+  /** Every one of these packets has Lex Aeterna on the dummy; `spent` says whether it doubled. */
+  const PACKETS = {
+    quake: { packet: 103_438_515, spent: false, debuffs: [LEX, QUAKE] },
+    comet: { packet: 191_068_370, spent: true, debuffs: [LEX, COMET] },
+    clawQuake: { packet: 448_233_560, spent: true, debuffs: [LEX, CLAW, QUAKE] },
+    clawComet: { packet: 334_369_640, spent: true, debuffs: [LEX, CLAW, COMET] },
+    all: { packet: 620_972_200, spent: true, debuffs: [LEX, CLAW, COMET, QUAKE] },
+  };
+  type State = keyof typeof PACKETS;
+  const recorded = (s: State) => PACKETS[s].packet / (PACKETS[s].spent ? 2 : 1);
+  const engine = (debuffs: Record<string, number>) => sim({ ...STATE_CROWDED, buffs: { ...STATE_CROWDED.buffs, ...debuffs } }).criMax;
+  const Q = { _Meister_Quake: 10 }, G = { 'Dark Claw': 5 }, C = { 'Comet Amp': 1 };
+
+  it('reads each state off the dummy, and Lex Aeterna off the exact doubles', () => {
+    for (const { packet, debuffs } of Object.values(PACKETS)) {
+      const hits = replay.damage.filter((d: any) => d.source === aid && d.skillId === STORM_SLASH && d.damage === packet);
+      expect(hits.length).toBeGreaterThan(0);
+      for (const h of hits) expect(dummyAt(h.time)).toEqual(debuffs);
+    }
+    const values = new Set(packetsIn(443_000, 735_000));
+    for (const half of [103_438_515, 310_486_100]) expect(values.has(half) && values.has(half * 2)).toBe(true);
+  });
+
+  it('Garra Sombria over Sismo is (1,75 + 1,50) ÷ 1,50, not ×1,75', () => {
+    expect(recorded('clawQuake') / recorded('quake')).toBeCloseTo(3.25 / 1.5, 4);
+    expect(engine({ ...G, ...Q }) / engine(Q)).toBeCloseTo(3.25 / 1.5, 3);
+  });
+
+  it('and the same with Cometa under both: Sismo over Garra is 3,25 ÷ 1,75, Garra alone ×1,75', () => {
+    expect(recorded('all') / recorded('clawComet')).toBeCloseTo(3.25 / 1.75, 4);
+    expect(engine({ ...G, ...Q, ...C }) / engine({ ...G, ...C })).toBeCloseTo(3.25 / 1.75, 3);
+    expect(recorded('clawComet') / recorded('comet')).toBeCloseTo(1.75, 4);
+    expect(engine({ ...G, ...C }) / engine(C)).toBeCloseTo(1.75, 3);
+  });
+
+  it('Cometa reads ×1,385 here and the engine gives ×1,345 — still 3% short', () => {
+    const plain = recorded('quake') / 1.5;
+    expect(recorded('comet') / plain).toBeCloseTo(1.3854, 3);
+    expect(engine(C) / engine({})).toBeCloseTo(1.345, 3);
+  });
+
+  it('holds the packets without Cometa to 1% and the ones with it to 2,2%', () => {
+    for (const [state, debuffs] of [['quake', Q], ['clawQuake', { ...G, ...Q }]] as [State, Record<string, number>][]) {
+      const ratio = recorded(state) / 5 / engine(debuffs);
+      expect(ratio).toBeGreaterThan(0.99);
+      expect(ratio).toBeLessThanOrEqual(1);
+    }
+    for (const [state, debuffs] of [['comet', C], ['clawComet', { ...G, ...C }], ['all', { ...G, ...Q, ...C }]] as [State, Record<string, number>][]) {
+      expect(recorded(state) / 5 / engine(debuffs)).toBeCloseTo(1.021, 2);
+    }
+  });
+
+  it('Grito de Guerra and Impositio Manus are both in ATQ Equip.: 1259, and 1234 once Impositio drops', () => {
+    const { 'Impositio Manus': _imp, 'Power Thrust': _fv, ...rest } = STATE_CROWDED.buffs;
+    expect(sim(STATE_CROWDED).atkEquip).toBe(windowAt(42, 462_000));
+    expect(windowAt(42, 462_000)).toBe(1259);
+    expect(sim({ ...STATE_CROWDED, buffs: rest }).atkEquip).toBe(windowAt(42, 728_000));
+    expect(windowAt(42, 728_000)).toBe(1234);
+    expect(sim(STATE_CROWDED).atkStatus).toBe(windowAt(41, 462_000));
   });
 });

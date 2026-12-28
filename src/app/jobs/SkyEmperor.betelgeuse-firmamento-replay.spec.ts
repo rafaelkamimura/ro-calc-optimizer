@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { decodeReplay } from 'rrfparser';
+import { decodeReplay, inspectPacketStream } from 'rrfparser';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadDatasetFromDisk } from '../../../mcp/src/data/dataset.node';
 import { BuildInput, ITEM_ID_KEYS, resolveBuild } from '../../../mcp/src/engine/build-input';
@@ -18,13 +18,13 @@ import { loadReplayFixture } from '../replay/__tests__/load-fixture';
 import { replayToModel } from '../replay/replay-to-model';
 
 /**
- * Firmamento on Betelgeuse: 855 M and 542 M where the simulator showed 163 M and 154 M.
+ * Firmamento on Betelgeuse: 855 M and 542 M where the simulator shows 200 M and 190 M for the
+ * build as posted (163 M and 154 M before 28/12/2026).
  *
  * Two recordings from the same account on 03 and 04/12/2026 (two Sky Emperors, 245/50 and
  * 240/50, sharing one set of gear), each ending in a single Firmamento Nv10 that kills the
- * boss, plus the build the player posted for them. Loaded as posted, the simulator is 5,3×
- * and 3,5× under. Nothing in the formula is wrong; three things the link as posted did not
- * carry are:
+ * boss, plus the build the player posted for them. Loaded as posted, the simulator is 4,3×
+ * and 2,9× under. Most of that is three things the link as posted did not carry:
  *
  *  - **Carta Jitterbug** (27109, with 27108 + 27107): "3% de chance de se transformar em
  *    Grand Pere por 6 segundos … Dano físico e mágico contra oponentes de propriedade Neutro
@@ -44,11 +44,19 @@ import { replayToModel } from '../replay/replay-to-model';
  * Aloe Vera (self-Provoke, a physical "attack" that rolls the 3%) until the icons come up.
  *
  * **Read from the file instead of from the link**, the two recordings differ from the posted
- * build in four ways:
+ * build in seven ways:
  *
  *  - the party buffs. Sacramentum, Poder de Odin, Espírito do Falcão, Postura do Universo and
  *    three consumables are not lit on 04; Impositio Manus, Manejo Perfeito, Força Violenta,
  *    Encanto de Órion, Impacto Explosivo and Religio are not lit on 03;
+ *  - **the Vulcão**, which the link ticks. It lights EFST 66 and ATQ Equip. +30 on whoever
+ *    stands in it. Both characters wait outside: on 04 the character walks in and it is lit
+ *    197 ms before the hit, on 03 it is the Firmamento's own leap that takes the character in,
+ *    and the damage packet goes out before the +30 and the icon do. So it is not in the 03 hit;
+ *  - **Poção Infinita** (23475, critical damage +5%), lit on 03 as EFST 1065 and not in the link.
+ *    It is what brings the max HP of 03 to the same half point as 04;
+ *  - **[Visual] Homem de Neve** (400232), worn on both and in neither link: it had no record
+ *    when the build was shared. During the Festival da Neve it is worth ×1,11 here;
  *  - **Energético Físico** (100232, melee +15%), which the link ticks. Its icon is EFST 1170
  *    `ADD_ATK_DAMAGE` (rAthena's `Add_Atk_Potion`): lit in neither file, and the item is
  *    never consumed in either;
@@ -64,30 +72,25 @@ import { replayToModel } from '../replay/replay-to-model';
  *    Aumentar Agilidade that give +17 and +19 where the link's Nv 10 gives +10 and +12 — the
  *    simulator's "Job 70" row, a caster 70 job levels up.
  *
- * With those, the transform and Lex, **04 is within 2%** (532,1 M against 541,9 M) and
- * **03 is 1,24× under** (689,5 M against 855,1 M) — from 3,5× and 5,3×.
+ * With those, the transform and Lex, **03 is within 1%** (858,4 M against 855,1 M). **04 is
+ * open**: the engine is 33% over it (721,4 M against 541,9 M).
  *
- * Both closed by about two points on 10/12/2026, when the client named the costume both
- * characters wear on the head — 400232 [Visual] Homem de Neve — and it got a record. The
- * costume itself pays nothing (its bonuses only run "[Durante o Evento]", and the client
- * gives that event no end date, so the record carries no script); what pays is the Fatal
- * stone socketed in it, which the import could not reach while the costume was unknown.
+ * Until 28/12/2026 it was the other way around, 04 within 2% and 03 1,24× under. The rules
+ * changed that day, each measured on its own and most of them on recordings the repo does not
+ * hold: Ataque Surpresa, Sismo and Garra Sombria add up (the Garra + Sismo pair is on packets in
+ * DragonKnight.storm-slash-replay.spec.ts), Cometa joins the elemental sum, the Insígnia under
+ * the target is a ×1,5 of its own (magic-fields-insignias.spec.ts), and the costume both
+ * characters wear on the head — 400232 [Visual] Homem de Neve — pays during the Festival da
+ * Neve, which both recordings fall in (snow-festival-event-bonus.spec.ts).
  *
- * **What is left on 03 the file does not name.** Ruled out: the target debuffs (the same six
- * in both files; Sismo is a flat +50% at any level) and the status window (ATQ, P.ATQ and
- * T.CRÍT sit a few points from the 04 ones once the +100 FOR is counted). The one assumption
- * that would leave both recordings at the same residual is Aliviar at Nv4 on the second
- * attempt of 03 — the boss is out of sight for 260 s between the wipe and the kill, and a
- * recast there would not be in the file. The party's own packets argue against it: the same
- * Cometa lands 70.750 before and 69.880 after, and the same Avanço Sísmico goes 6.081 →
- * 10.220, ×1,68 against the +75% of a Garra Sombria that was not up the first time. The
- * ×1,2 between the two residuals is also the engine's own weight for FOR Ancestral, and the
- * one FOR-driven stage never measured against a recording is Fúria Estelar,
- * (nível + FOR + DES + SOR) ÷ 3: +246% and +299% here. rAthena caps it at 75% in renewal,
- * which would leave both recordings 2× under — LATAM does not.
+ * **What is left on 04.** The target debuffs are the same six in both files. The Insígnia da
+ * Terra is the difference in sight: it goes down on the boss's own cell in both, 2,2 s before
+ * the hit on 03 and 0,6 s before it on 04. By the rule it was in both: in the recording that
+ * gives the ×1,5 it pays in the same millisecond the unit appears (Nv3 there, Nv1 in these two).
+ * Without it 04 reads 1,13× under, so leaving it out is not the answer either.
  *
  * Party recordings stay leads, not evidence. What is pinned as *fact* is the first block:
- * what the two files carry. The residuals are pinned so that whatever closes 03 shows up
+ * what the two files carry. The residuals are pinned so that whatever closes 04 shows up
  * here as a failing number.
  */
 
@@ -107,6 +110,8 @@ const EFST_LEX_AETERNA = 22;
 /** EFST_ACTIVE_MONSTER_TRANSFORM — the Grand Pere transform of the Jitterbug set. */
 const EFST_GRAND_PERE = 665;
 const EFST_RELIEVE_DAMAGE = 1166;
+/** On whoever stands in a Vulcão, renewed every second. */
+const EFST_VULCAO = 66;
 /** Energético Físico's icon: rAthena's Add_Atk_Potion starts SC_ADD_ATK_DAMAGE. */
 const EFST_ADD_ATK_DAMAGE = 1170;
 const ENERGETICO_FISICO = 100232;
@@ -114,10 +119,13 @@ const ENERGETICO_FISICO = 100232;
 const ABELHA_RAINHA_EGG = 9193;
 const MISTRESS = 1059;
 const COMETA = 2213;
+const INSIGNIA_DA_TERRA = 2468;
 const AVANCO_SISMICO = 5296;
-/** ZC_COUPLESTATUS id of STR, and the status-window id of the status ATK line. */
+/** ZC_COUPLESTATUS id of STR, and the status-window ids of max HP, ATQ and ATQ Equip. */
 const SP_STR = 13;
+const SP_MAXHP = 6;
 const SP_STATUS_ATK = 41;
+const SP_EQUIP_ATK = 42;
 /** Lex Aeterna doubles one hit: a target debuff of the simulator, lit on the boss at both hits. */
 const LEX_AETERNA = { 'Lex Aeterna': 1 };
 /** Bênção and Aumentar Agilidade at the simulator's "Job 70" row: +17 and +19 instead of +10 and +12. */
@@ -143,6 +151,9 @@ const BUFF_ICON: Record<string, number> = {
 const ACTIVE_ICON: Record<string, number> = { 'Universe Stance': 1039 };
 /** Poção Ilimitada, Chá Gelado de Siroma, Macarrão com Petite and Energético Físico. */
 const CONSUMABLE_ICON: Record<number, number> = { 14766: 867, 12432: 494, 12434: 496, [ENERGETICO_FISICO]: EFST_ADD_ATK_DAMAGE };
+
+const POCAO_INFINITA = 23475;
+const UNLISTED_CONSUMABLE_ICON: Record<number, number> = { [POCAO_INFINITA]: 1065 };
 
 /** ZC_COUPLESTATUS ids of the twelve attributes. */
 const ATTRIBUTE_SP: Record<number, string> = { 13: 'str', 14: 'agi', 15: 'vit', 16: 'int', 17: 'dex', 18: 'luk', 219: 'pow', 220: 'sta', 221: 'wis', 222: 'spl', 223: 'con', 224: 'crt' };
@@ -177,7 +188,11 @@ function litAt(rec: Recording, aid: number, time: number): Set<number> {
 function recordedState(rec: Recording) {
   const lit = litAt(rec, recorder(rec), hitOf(rec).time);
   const off = (icons: Record<string, number>) => Object.keys(icons).filter((k) => !lit.has(icons[k]));
-  return { buffsOff: off(BUFF_ICON), activesOff: off(ACTIVE_ICON), consumablesOff: off(CONSUMABLE_ICON as any).map(Number) };
+  // Strictly before the hit: on 03 the icon comes in the same millisecond, after the damage.
+  const inVulcao = litAt(rec, recorder(rec), hitOf(rec).time - 1).has(EFST_VULCAO);
+  // Lit on the recorder and absent from the link.
+  const consumablesOn = Object.keys(UNLISTED_CONSUMABLE_ICON).map(Number).filter((id) => lit.has(UNLISTED_CONSUMABLE_ICON[id]));
+  return { consumablesOn, buffsOff: [...off(BUFF_ICON), ...(inVulcao ? [] : ['_Sage_Field'])], activesOff: off(ACTIVE_ICON), consumablesOff: off(CONSUMABLE_ICON as any).map(Number) };
 }
 
 /** The twelve attribute totals the game itself reports (base + bonus) at the Firmamento. */
@@ -219,7 +234,7 @@ function simulate(rec: Recording, { state = 'posted', effects = [], pet = false,
   if (state === 'icons') {
     for (const key of ['consumables', 'consumables2']) model[key] = model[key].filter((id: number) => !s.consumablesOff.includes(id));
   }
-  for (const id of consumed) {
+  for (const id of [...consumed, ...(state === 'icons' ? s.consumablesOn : [])]) {
     const key = StatStickIds.has(id) ? 'consumables2' : 'consumables';
     if (!model[key].includes(id)) model[key] = [...model[key], id];
   }
@@ -344,14 +359,30 @@ describe('Firmamento on Betelgeuse — what the two recordings carry', () => {
     expect([worn.costumeEnchantUpper, posted.costumeEnchantUpper]).toEqual([29359, 29359]);
   });
 
-  it('the party state is not the link: six buffs are off on 03, three buffs, a stance and three consumables on 04', () => {
+  it('the Vulcão is on before the 04 hit; on 03 the damage packet goes out first', () => {
+    const equipAtkAt = (rec: Recording, time: number) =>
+      Number(replay(rec).paramChanges.filter((p: any) => p.type === SP_EQUIP_ATK && p.time <= time).at(-1).value);
+    const on04 = replay(DEC_04).statusEvents.filter((e: any) => e.aid === recorder(DEC_04) && e.statusId === EFST_VULCAO && e.time < hitOf(DEC_04).time);
+    expect(on04.map((e: any) => hitOf(DEC_04).time - e.time)).toEqual([197]);
+    expect(equipAtkAt(DEC_04, on04[0].time) - equipAtkAt(DEC_04, on04[0].time - 1)).toBe(30);
+
+    const time = hitOf(DEC_03).time;
+    expect(equipAtkAt(DEC_03, time) - equipAtkAt(DEC_03, time - 1)).toBe(30);
+    // The order inside that millisecond is only in the raw stream.
+    const order = inspectPacketStream(loadReplayFixture(DEC_03.file)).filter((p: any) => p.time === time).map((p: any) => p.id);
+    const [ZC_NOTIFY_SKILL, ZC_MSG_STATE_CHANGE] = [0x1de, 0x983];
+    expect(order.indexOf(ZC_NOTIFY_SKILL)).toBeGreaterThan(-1);
+    expect(order.indexOf(ZC_NOTIFY_SKILL)).toBeLessThan(order.indexOf(ZC_MSG_STATE_CHANGE));
+  });
+
+  it('the party state is not the link: six buffs and the Vulcão are off on 03, three buffs, a stance and three consumables on 04', () => {
     expect(recordedState(DEC_03)).toEqual({
-      buffsOff: ['Impositio Manus', 'Weapon Perfection', 'Power Thrust', 'Magnum Break', 'Striking', 'Religio'],
-      activesOff: [], consumablesOff: [ENERGETICO_FISICO],
+      buffsOff: ['Impositio Manus', 'Weapon Perfection', 'Power Thrust', 'Magnum Break', 'Striking', 'Religio', '_Sage_Field'],
+      activesOff: [], consumablesOff: [ENERGETICO_FISICO], consumablesOn: [POCAO_INFINITA],
     });
     expect(recordedState(DEC_04)).toEqual({
       buffsOff: ['Sacramentum', "Odin's Power", 'Falcon Soul'],
-      activesOff: ['Universe Stance'], consumablesOff: [12432, 12434, 14766, ENERGETICO_FISICO],
+      activesOff: ['Universe Stance'], consumablesOff: [12432, 12434, 14766, ENERGETICO_FISICO], consumablesOn: [],
     });
   });
 
@@ -396,16 +427,16 @@ describe('Firmamento on Betelgeuse — what the engine makes of it', () => {
     expect(byName[FOR_ANCESTRAL]).toEqual({ str: 100, melee: 10 });
   });
 
-  it('as posted, with neither proc nor Lex, it is 5,3× and 3,5× under the recordings', () => {
-    expect(DEC_03.packet / simulate(DEC_03).damage).toBeCloseTo(5.256, 2);
-    expect(DEC_04.packet / simulate(DEC_04).damage).toBeCloseTo(3.516, 2);
+  it('as posted, with neither proc nor Lex, it is 4,3× and 2,9× under the recordings', () => {
+    expect(DEC_03.packet / simulate(DEC_03).damage).toBeCloseTo(4.269, 2);
+    expect(DEC_04.packet / simulate(DEC_04).damage).toBeCloseTo(2.856, 2);
   });
 
   it('the Jitterbug transform doubles the hit on a Neutral target, FOR Ancestral adds a fifth', () => {
     const plain = simulate(DEC_03).damage;
     const transformed = simulate(DEC_03, { effects: [JITTERBUG] }).damage;
     const both = simulate(DEC_03, { effects: [JITTERBUG, FOR_ANCESTRAL] }).damage;
-    expect(transformed / plain).toBeCloseTo(2.006, 2);
+    expect(transformed / plain).toBeCloseTo(1.994, 2);
     expect(both / transformed).toBeCloseTo(1.2, 2);
   });
 
@@ -432,27 +463,40 @@ describe('Firmamento on Betelgeuse — what the engine makes of it', () => {
     expect(simulate(DEC_04, { ...read, consumed: [...STICKS, MYSTIC_POWDER], buffs: JOB_70_CASTER }).missingAttributes).toEqual({});
   });
 
-  it('04 closes to 1,8% with the state, the pet and the attributes read from the file, the transform and Lex', () => {
-    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG] })).toBeCloseTo(1.068, 2);
-    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG], pet: true, attributes: 'game' })).toBeCloseTo(1.018, 2);
-    // FOR Ancestral came 421 ms late: counting it would put the engine 12% over. (Not with
-    // `attributes: 'game'`, which would cancel its +100: the game's FOR at the hit has none.)
-    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG, FOR_ANCESTRAL], pet: true })).toBeCloseTo(0.881, 2);
+  it('04 reads 33% over with the state, the pet and the attributes read from the file, the transform and Lex', () => {
+    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG] })).toBeCloseTo(0.787, 2);
+    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG], pet: true, attributes: 'game' })).toBeCloseTo(0.751, 2);
+    // FOR Ancestral came 421 ms late, and counting it would take the engine further over. (Not
+    // with `attributes: 'game'`, which would cancel its +100: the game's FOR at the hit has none.)
+    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG, FOR_ANCESTRAL], pet: true })).toBeCloseTo(0.65, 2);
   });
 
-  it('03 comes down from 1,62× to 1,24× the same way, and stays there', () => {
+  it('03 closes to 1% the same way, with the Vulcão out of it', () => {
     const procs = [JITTERBUG, FOR_ANCESTRAL];
-    expect(shortBy(DEC_03, { state: 'icons', effects: procs })).toBeCloseTo(1.619, 2);
-    expect(shortBy(DEC_03, { state: 'icons', effects: procs, pet: true })).toBeCloseTo(1.306, 2);
-    expect(shortBy(DEC_03, { state: 'icons', effects: procs, pet: true, attributes: 'game' })).toBeCloseTo(1.24, 2);
-    // Every buff of the link switched on reads 1,09×, but six of them are off at the hit.
-    expect(shortBy(DEC_03, { state: 'posted', effects: procs })).toBeCloseTo(1.091, 2);
+    expect(shortBy(DEC_03, { state: 'icons', effects: procs })).toBeCloseTo(1.305, 2);
+    expect(shortBy(DEC_03, { state: 'icons', effects: procs, pet: true })).toBeCloseTo(1.049, 2);
+    expect(shortBy(DEC_03, { state: 'icons', effects: procs, pet: true, attributes: 'game' })).toBeCloseTo(0.996, 2);
+    // Aliviar at Nv4, which would fit nothing else in the file either, puts it 20% over.
+    expect(shortBy(DEC_03, { state: 'icons', effects: procs, pet: true, attributes: 'game', aliviar: 4 })).toBeCloseTo(0.83, 2);
   });
 
-  it('Aliviar at Nv4 would leave 03 at the residual of 04 — the one assumption that does, and the packets above deny it', () => {
-    const at = shortBy(DEC_03, { state: 'icons', effects: [JITTERBUG, FOR_ANCESTRAL], pet: true, attributes: 'game', aliviar: 4 });
-    expect(at).toBeGreaterThan(1.03);
-    expect(at).toBeLessThan(1.07);
+  it('the Insígnia da Terra goes down 2,2 s before the 03 hit and 0,6 s before the 04 one; without it both read under', () => {
+    for (const [rec, msBefore] of [[DEC_03, 2186], [DEC_04, 585]] as [Recording, number][]) {
+      const casts = replay(rec).skillCasts.filter((c: any) => c.skillId === INSIGNIA_DA_TERRA && c.time < hitOf(rec).time);
+      expect(casts.map((c: any) => hitOf(rec).time - c.time)).toEqual([msBefore]);
+    }
+    const read = { state: 'icons', pet: true, attributes: 'game', buffs: { _Sorcerer_Insignia_Target_4: 0 } } as const;
+    expect(shortBy(DEC_03, { ...read, effects: [JITTERBUG, FOR_ANCESTRAL] })).toBeCloseTo(1.494, 2);
+    expect(shortBy(DEC_04, { ...read, effects: [JITTERBUG] })).toBeCloseTo(1.127, 2);
+  });
+
+  it.each([[DEC_03, 92_968], [DEC_04, 77_167]])('the event HP of [Visual] Homem de Neve is in the max HP (%#)', (rec, bar) => {
+    const maxHp = Number(replay(rec).paramChanges.filter((p: any) => p.type === SP_MAXHP && p.time <= hitOf(rec).time).at(-1).value);
+    const { calc } = simulate(rec, { state: 'icons', pet: true, consumed: [...STICKS, MYSTIC_POWDER], buffs: JOB_70_CASTER });
+    const engine = calc.getTotalSummary().calc.maxHp as number;
+    expect(maxHp).toBe(bar);
+    // Half a point apart on both; the +3.000 it pays at Nv 240 are 3% to 4% of the bar.
+    expect(maxHp / engine).toBeCloseTo(1.005, 3);
   });
 });
 
@@ -502,7 +546,7 @@ describe('Firmamento on Betelgeuse — the 04 hit as a share link', () => {
     expect(linkOf(recorded(), ALIVIAR).length).toBeLessThan(4000);
   });
 
-  it('reopens on the number it was made from: 532,1 M, 1,8% under the packet', () => {
+  it('reopens on the number it was made from: 721,4 M', () => {
     const rb = recorded();
     const direct = firmamento(rb, ALIVIAR, [JITTERBUG]);
 
@@ -510,9 +554,7 @@ describe('Firmamento on Betelgeuse — the 04 hit as a share link', () => {
     const reopened = firmamento(resolveBuild({ share: linkOf(rb, ALIVIAR) }, dataset), shared.battle!.relieveLevel!, shared.battle!.effects!);
 
     expect(reopened).toBe(direct);
-    expect(direct).toBe(532_059_417);
-    expect(DEC_04.packet / direct).toBeCloseTo(1.018, 2);
-    expect(1 - direct / DEC_04.packet).toBeCloseTo(0.018, 3);
+    expect(direct).toBe(721_422_067);
   });
 
   it('Lex Aeterna and Aliviar Nv5 cancel: the same build with neither lands on the same number', () => {

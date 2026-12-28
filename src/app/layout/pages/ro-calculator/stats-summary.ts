@@ -237,7 +237,8 @@ const ATTACK_ROWS: RowSpec[] = [
   {
     label: 'ss.atkHotkey',
     valueClass: 'summary_stat_atk',
-    keys: ['atk'],
+    // Impositio Manus is `weaponAtk`, and it prints in this line.
+    keys: ['atk', 'weaponAtk'],
     bdLabel: 'ss.atk',
     read: (s) => pair(s?.calc?.totalStatusAtk, weaponAtk(s)),
     origin: { label: 'ss.originWeaponStats' },
@@ -387,7 +388,7 @@ const CASTING_ROWS: RowSpec[] = [
 type HeadlineSpec = RowSpec & { kind: 'stat' | 'rate'; tooltip?: string };
 
 const HEADLINE_SPECS: HeadlineSpec[] = [
-  { kind: 'stat', label: 'ss.atk', valueClass: 'summary_stat_atk', keys: ['atk'], read: (s) => num(n(s?.calc?.totalStatusAtk) + weaponAtk(s)) },
+  { kind: 'stat', label: 'ss.atk', valueClass: 'summary_stat_atk', keys: ['atk', 'weaponAtk'], read: (s) => num(n(s?.calc?.totalStatusAtk) + weaponAtk(s)) },
   { kind: 'stat', label: 'ss.matk', valueClass: 'summary_stat_matk', keys: ['matk'], read: (s) => num(n(s?.calc?.totalStatusMatk) + weaponMatk(s)) },
   {
     kind: 'stat',

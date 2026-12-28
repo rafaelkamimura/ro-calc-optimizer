@@ -63,7 +63,7 @@ const JobBuffsList: ActiveSkillModel[] = [
     label: 'Impositio 5',
     inputType: 'selectButton',
     dropdown: [
-      { label: 'Sim', isUse: true, value: 5, bonus: { atk: 25, matk: 25 } },
+      { label: 'Sim', isUse: true, value: 5, bonus: { weaponAtk: 25, matk: 25 } },
       { label: 'Não', isUse: false, value: 0 },
     ],
   },
@@ -185,7 +185,7 @@ const JobBuffsList: ActiveSkillModel[] = [
     name: 'Crazy Uproar',
     label: 'Grito de Guerra',
     inputType: 'selectButton',
-    isMasteryAtk: true,
+    isEquipAtk: true,
     dropdown: [
       { label: 'Sim', value: 1, skillLv: 1, isUse: true, bonus: { str: 4, atk: 30 } },
       { label: 'Não', value: 0, isUse: false },

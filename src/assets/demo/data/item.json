@@ -17133,16 +17133,16 @@
     "compositionPos": null,
     "script": {
       "matkPercent": [
-        "10"
+        "5"
       ],
       "p_class_all": [
-        "10"
+        "5"
       ],
       "hpPercent": [
-        "-5"
+        "-3"
       ],
       "spPercent": [
-        "-5"
+        "-3"
       ]
     }
   },
@@ -384208,7 +384208,17 @@
     "usableClass": [
       "all"
     ],
-    "script": {}
+    "script": {
+      "p_class_all": [
+        "UNTIL[2027-01-03]===SUM[level==30]---2"
+      ],
+      "matkPercent": [
+        "UNTIL[2027-01-03]===SUM[level==30]---2"
+      ],
+      "hp": [
+        "UNTIL[2027-01-03]===SUM[level==20]---250"
+      ]
+    }
   },
   "400259": {
     "id": 400259,

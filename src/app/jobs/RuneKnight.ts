@@ -639,7 +639,6 @@ export class RuneKnight extends LordKnight {
     skillName: string,
   ) {
     const { baseSkillDamage, propertyMultiplier, totalBonus, reducedHardDef, finalSoftDef, monster } = input;
-    const { cometMultiplier } = input
     const _getRaidMultiplier = (): number => {
       if (!totalBonus['raid']) return 0;
 
@@ -697,7 +696,6 @@ export class RuneKnight extends LordKnight {
     totalDamage = floor(totalDamage * this.getDragonBreathAuraMultiplier());
     totalDamage = floor(totalDamage * propertyMultiplier);
 
-    totalDamage = floor(totalDamage * cometMultiplier);
     totalDamage = floor(totalDamage * getDebuffMultiplier());
 
     return totalDamage;

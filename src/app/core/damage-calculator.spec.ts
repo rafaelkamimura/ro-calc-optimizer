@@ -160,8 +160,8 @@ describe('DamageCalculator.getAtkGroupB', () => {
     expect(result.nodes).toEqual([]);
   });
 
-  it('builds a chained node per real multiplier step, skipping comet when it is a no-op (=== 1)', () => {
-    const dc = makeCalc();
+  it('builds a chained node per real multiplier step, and Cometa is not one of them', () => {
+    const dc = makeCalc({ comet: 50 });
     const result = (dc as any).getAtkGroupB({ totalAtk: 1000, idPrefix: 'g', baseNodeId: 'base' });
     expect(result.total).toBe(1000); // no bonuses -> every multiplier is 1.0
     expect(result.nodes.map((n: any) => n.id)).toEqual(['g_race', 'g_size', 'g_element', 'g_monsterType']);
@@ -370,9 +370,9 @@ describe('DamageCalculator Profanação increases melee damage taken (3% per sta
     expect((dc as any).getDebuffMultiplier(SkillType.MELEE)).toBeCloseTo(1.6, 10);
   });
 
-  /** rAthena runs each debuff as its own `damage += damage * x / 100`, so they compound. An
-   *  Executor owns both of these, which is what made the old summing reachable: it counted
-   *  the base 100 once per source and handed the second one a free doubling. */
+  /** rAthena runs each debuff as its own `damage += damage * x / 100`, so they compound. LATAM
+   *  adds Ataque Surpresa, Sismo and Garra Sombria to each other (next describe), and
+   *  Profanação is not one of the three. */
   it('compounds with Garra Sombria rather than adding', () => {
     const dc = makeCalc({ shadowScar: 60, darkClaw: 150 });
     (dc as any).monster.data.type = 'normal';
@@ -383,5 +383,41 @@ describe('DamageCalculator Profanação increases melee damage taken (3% per sta
     const dc = makeCalc({ shadowScar: 0 });
     (dc as any).monster.data.type = 'normal';
     expect((dc as any).getDebuffMultiplier(SkillType.MELEE)).toBe(1);
+  });
+});
+
+/**
+ * Ataque Surpresa, Sismo and Garra Sombria add their raw multipliers to each other, base 100
+ * included. The two pairs below are measured on bosses, in melee; the Garra + Sismo one is
+ * pinned on packets in DragonKnight.storm-slash-replay.spec.ts. The three at once and the
+ * ranged side are the same rule carried over, with no recording behind them.
+ */
+describe('DamageCalculator Ataque Surpresa, Sismo and Garra Sombria add up', () => {
+  const RAID = { raid: 1 }, QUAKE = { quake: 50 }, CLAW = { darkClaw: 150 };
+  const onBoss = (bonus: Record<string, number>, type = SkillType.MELEE) => {
+    const dc = makeCalc(bonus);
+    (dc as any).monster.data.type = 'boss';
+    return (dc as any).getDebuffMultiplier(type) as number;
+  };
+
+  it('each one alone pays what it always did: ×1,15, ×1,50 and ×1,75', () => {
+    expect(onBoss(RAID)).toBeCloseTo(1.15, 10);
+    expect(onBoss(QUAKE)).toBeCloseTo(1.5, 10);
+    expect(onBoss(CLAW)).toBeCloseTo(1.75, 10);
+  });
+
+  it('Garra over Sismo is ×2,1667 and Ataque Surpresa over Garra ×1,65714', () => {
+    expect(onBoss({ ...QUAKE, ...CLAW }) / onBoss(QUAKE)).toBeCloseTo(2.16667, 5);
+    expect(onBoss({ ...RAID, ...CLAW }) / onBoss(CLAW)).toBeCloseTo(1.65714, 5);
+  });
+
+  it('the three at once are 4,40, and Lex Aeterna still doubles the sum', () => {
+    const all = { ...RAID, ...QUAKE, ...CLAW };
+    expect(onBoss(all)).toBeCloseTo(4.4, 10);
+    expect(onBoss({ ...all, lexAeterna: 1 })).toBeCloseTo(8.8, 10);
+  });
+
+  it('Garra Sombria stays melee only: ranged adds the other two', () => {
+    expect(onBoss({ ...RAID, ...QUAKE, ...CLAW }, SkillType.RANGE)).toBeCloseTo(2.65, 10);
   });
 });

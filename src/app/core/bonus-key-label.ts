@@ -75,7 +75,7 @@ export const ITEM_BONUS_LABELS: Record<string, string> = {
  * vocabulary and appears nowhere in the pt-BR client.
  */
 export const BUFF_BONUS_LABELS: Record<string, string> = {
-  atk: 'ATQ', matk: 'ATQM', atkPercent: 'Dano físico %', matkPercent: 'Dano mágico %',
+  atk: 'ATQ', matk: 'ATQM', weaponAtk: 'ATQ da arma', atkPercent: 'Dano físico %', matkPercent: 'Dano mágico %',
   melee: 'Dano corpo a corpo', range: 'Dano à distância',
   m_my_element_all: 'Dano mágico (todas as propriedades)',
   ...Object.fromEntries(([

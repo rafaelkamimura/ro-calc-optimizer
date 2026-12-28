@@ -280,11 +280,11 @@ describe('stat origins', () => {
     expect(statOriginFor(['flee', 'perfectDodge'])!.total(cur)).toBe(519);
     expect(statOriginFor(['hp', 'hpPercent'])!.total(cur)).toBe(81714);
     expect(statOriginFor(['def'])!.total(cur)).toBe(581);
-    expect(statOriginFor(['atk'])!.total(cur)).toBe(1705);
+    expect(statOriginFor(['atk', 'weaponAtk'])!.total(cur)).toBe(1705);
   });
 
   it('survives a half-built summary rather than printing NaN', () => {
-    for (const keys of [['hit'], ['atk'], ['matk'], ['hp', 'hpPercent'], ['res']]) {
+    for (const keys of [['hit'], ['atk', 'weaponAtk'], ['matk'], ['hp', 'hpPercent'], ['res']]) {
       expect(statOriginFor(keys)!.total(undefined)).toBe(0);
       expect(statOriginFor(keys)!.total({})).toBe(0);
     }
