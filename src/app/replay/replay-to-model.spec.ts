@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { Replay } from 'rrfparser';
+import { decodeReplay, Replay } from 'rrfparser';
 import { PetLoyalty } from '../constants/pet-loyalty';
-import { replayToModel } from './replay-to-model';
+import { loadReplayFixture } from './__tests__/load-fixture';
+import { gearMoment, importReplayBuffer, inventoryAt, readBagLists, replayToModel } from './replay-to-model';
 
 // rAthena e_equip_pos bits used by the importer.
 const EQP = { WEAPON: 0x2, ACC_L: 0x8, ARMOR: 0x10, HAND_L: 0x20, SHOES: 0x40, ACC_R: 0x80 };
@@ -405,5 +407,163 @@ describe('replayToModel — off-hand weapon vs shield', () => {
 
     expect(summary.appliedOptions).toBe(1);
     expect(summary.skippedOptions).toBe(0);
+  });
+});
+
+/**
+ * A shadow piece takes no card, and its two enchants sit at positions 2 and 3 of `cards[]`.
+ * The importer read them from 0 until 28/12/2026 and lost every one, silently.
+ */
+describe('replayToModel — shadow enchants', () => {
+  const SHADOW = { Armor: 0x10000, Weapon: 0x20000, Shield: 0x40000, Boot: 0x80000, Earring: 0x100000, Pendant: 0x200000 };
+
+  it.each(Object.entries(SHADOW))('reads positions 2 and 3 of the snapshot (shadow%s)', (name, equipped) => {
+    const { model } = replayToModel(makeReplay([rec({ itemId: 2301, equipped, cards: [0, 0, 4001, 4002] })]), itemMap) as any;
+    expect([model[`shadow${name}`], model[`shadow${name}Enchant2`], model[`shadow${name}Enchant3`]]).toEqual([2301, 4001, 4002]);
+  });
+
+  it.each([[[0, 0, 4001, 0], 4001, undefined], [[0, 0, 0, 4002], undefined, 4002]])('keeps a lone enchant in its own field (%s)', (cards, second, third) => {
+    const { model } = replayToModel(makeReplay([rec({ itemId: 2301, equipped: SHADOW.Armor, cards: cards as any })]), itemMap) as any;
+    expect([model.shadowArmorEnchant2, model.shadowArmorEnchant3]).toEqual([second, third]);
+  });
+
+  it('reads an equip event, where rrfparser drops the zeros', () => {
+    const { model } = replayToModel(makeReplay([rec({ itemId: 2301, equipped: SHADOW.Boot, cards: [4001, 4002] })]), itemMap) as any;
+    expect([model.shadowBootEnchant2, model.shadowBootEnchant3]).toEqual([4001, 4002]);
+  });
+
+  it('counts an enchant that is missing from the item DB', () => {
+    const { summary } = replayToModel(makeReplay([rec({ itemId: 2301, equipped: SHADOW.Armor, cards: [0, 0, 9999, 4002] })]), itemMap);
+    expect(summary.skippedCards).toBe(1);
+  });
+});
+
+/** The gear the import button brings: what was worn at the strongest hit, not at t=0. */
+describe('gearMoment', () => {
+  const hit = (time: number, damage: number, source = 1, target = 9) => ({ time, damage, source, target });
+  const use = (time: number, source = 1) => ({ time, source });
+  const at = (over: Partial<any>) => gearMoment(makeReplay([], { ...over, sessionInfo: { aid: 1 } }));
+
+  it('is the strongest hit of the recording player, the first one on a tie', () => {
+    expect(at({ damage: [hit(10, 5), hit(20, 90), hit(30, 90), hit(40, 7), hit(50, 999, 2)], skillUses: [use(60)] })).toBe(20);
+  });
+
+  it('is the last skill of a player who never landed a hit', () => {
+    expect(at({ damage: [hit(10, 0), hit(20, 50, 2)], skillUses: [use(30), use(40), use(90, 2)] })).toBe(40);
+  });
+
+  it('does not count damage the player deals to themselves', () => {
+    expect(at({ damage: [hit(10, 900, 1, 1), hit(20, 50)], skillUses: [use(30)] })).toBe(20);
+    expect(at({ damage: [hit(10, 900, 1, 1)], skillUses: [use(30)] })).toBe(30);
+  });
+
+  it('is the end of the recording when there is neither', () => {
+    expect(at({ damage: [], skillUses: [] })).toBe(Infinity);
+  });
+});
+
+describe('inventoryAt', () => {
+  const change = (time: number, slot: number, equipped: boolean, location: number, over: Partial<any> = {}) =>
+    ({ time, slot, equipped, location, itemId: 0, refine: 0, grade: 0, cards: [], options: [], ...over });
+  const worn = (replay: Replay, time: number) => [...inventoryAt(replay, time)].filter(([, r]) => r.equipped).map(([slot, r]) => [slot, r.itemId, r.equipped]);
+
+  it('applies the changes up to the moment, that one included, and leaves the replay alone', () => {
+    const replay = makeReplay([rec({ itemId: 2301, equipped: EQP.ARMOR }), rec({ itemId: 4001 })], {
+      equipChanges: [change(10, 0, false, EQP.ARMOR, { itemId: 2301 }), change(20, 1, true, EQP.ARMOR, { itemId: 4001 }), change(30, 1, false, EQP.ARMOR, { itemId: 4001 })],
+    });
+    expect(worn(replay, 9)).toEqual([[0, 2301, EQP.ARMOR]]);
+    expect(worn(replay, 10)).toEqual([]);
+    expect(worn(replay, 20)).toEqual([[1, 4001, EQP.ARMOR]]);
+    expect(worn(replay, Infinity)).toEqual([]);
+    expect(replay.initialInventory.get(0)!.equipped).toBe(EQP.ARMOR);
+  });
+
+  it('keeps the card positions of the snapshot, which the event does not have', () => {
+    const replay = makeReplay([rec({ itemId: 4001, cards: [4002, 0, 0, 2301] })], {
+      equipChanges: [change(10, 0, true, EQP.ACC_L, { itemId: 4001, cards: [4002, 2301] })],
+    });
+    const { model } = replayToModel({ ...replay, initialInventory: inventoryAt(replay, 10) } as any, itemMap) as any;
+    expect([model.accRightCard, model.accRightEnchant1, model.accRightEnchant3]).toEqual([4002, undefined, 2301]);
+  });
+
+  it('takes the previous item off whole when the server does not announce it', () => {
+    const replay = makeReplay([rec({ itemId: 1101, equipped: EQP.WEAPON | EQP.HAND_L }), rec({ itemId: 2301 })], {
+      equipChanges: [change(10, 1, true, EQP.HAND_L, { itemId: 2301 })],
+    });
+    expect(worn(replay, 10)).toEqual([[1, 2301, EQP.HAND_L]]);
+  });
+
+  it('uses the event for an item that reached the bag during the recording', () => {
+    const replay = makeReplay([rec({ itemId: 1101 })], {
+      equipChanges: [change(10, 0, true, EQP.ARMOR, { itemId: 2301, refine: 9 }), change(11, 7, true, EQP.SHOES, { itemId: 4001, refine: 4 })],
+    });
+    const { model } = replayToModel({ ...replay, initialInventory: inventoryAt(replay, 11) } as any, itemMap) as any;
+    expect([model.armor, model.armorRefine, model.boot, model.bootRefine]).toEqual([2301, 9, 4001, 4]);
+  });
+
+  it('starts from the last bag the server sent, whose slots are renumbered', () => {
+    const replay = makeReplay([rec({ itemId: 2301, equipped: EQP.ARMOR }), rec({ itemId: 1101 })], {
+      equipChanges: [change(10, 1, true, EQP.WEAPON, { itemId: 1101 }), change(30, 1, true, EQP.SHOES, { itemId: 1101 }), change(40, 9, true, EQP.ARMOR, { itemId: 1101 })],
+    });
+    const lists = [{ time: 20, bag: new Map([[0, rec({ itemId: 2301, equipped: EQP.ARMOR })], [1, rec({ itemId: 4001, refine: 7 })]]) }] as any;
+    const at = (time: number) => [...inventoryAt(replay, time, lists)].filter(([, r]) => r.equipped).map(([slot, r]) => [slot, r.itemId, r.equipped]);
+
+    expect(at(19)).toEqual([[0, 2301, EQP.ARMOR], [1, 1101, EQP.WEAPON]]);
+    expect(at(30)).toEqual([[0, 2301, EQP.ARMOR], [1, 4001, EQP.SHOES]]);
+    // Slot 9 is not in the list: the item is unknown, not the one the old numbering had there.
+    expect(at(40)).toEqual([[1, 4001, EQP.SHOES], [9, 0, EQP.ARMOR]]);
+    expect(lists[0].bag.get(1).equipped).toBe(0);
+  });
+
+  it('reports an item the parser could not name instead of keeping the one it replaced', () => {
+    const replay = makeReplay([rec({ itemId: 2301, equipped: EQP.ARMOR })], { equipChanges: [change(10, 5, true, EQP.ARMOR)] });
+    const { model, summary } = replayToModel({ ...replay, initialInventory: inventoryAt(replay, 10) } as any, itemMap);
+    expect(model.armor).toBeUndefined();
+    expect(summary.skippedItems).toEqual([{ slot: 'armor', itemId: 0 }]);
+  });
+});
+
+describe('readBagLists', () => {
+  it('reads the bag the server sent again: the gear the changes had left on, under other slots', () => {
+    const buf = loadReplayFixture('gc-cross-impact-gear-states.rrf');
+    const replay = decodeReplay(buf);
+    const lists = readBagLists(buf);
+    const worn = (bag: ReturnType<typeof inventoryAt>) => [...bag.values()].filter((r) => r.equipped)
+      .map(({ itemId, equipped, refine, grade, cards, options }) => ({ itemId, equipped, refine, grade, cards, options }))
+      .sort((a, b) => a.equipped - b.equipped);
+    const slots = (bag: ReturnType<typeof inventoryAt>) => [...bag].filter(([, r]) => r.equipped).map(([slot, r]) => `${slot}: ${r.itemId}`).sort();
+
+    expect(lists.map((l) => l.time)).toEqual([169861, 177744]);
+    expect(replay.equipChanges.filter((c) => c.time < lists[0].time)).toHaveLength(34);
+    for (const { time, bag } of lists) expect(worn(bag)).toEqual(worn(inventoryAt(replay, time)));
+    expect(slots(lists[0].bag)).not.toEqual(slots(inventoryAt(replay, lists[0].time)));
+  });
+
+  it('is empty when the character never changed map server', () => {
+    expect(readBagLists(loadReplayFixture('bio-pyroclastic.rrf'))).toEqual([]);
+  });
+});
+
+describe('importReplayBuffer — recordings that change gear', () => {
+  const items = JSON.parse(readFileSync('src/assets/demo/data/item.json', 'utf8'));
+  const load = (file: string) => {
+    const buf = loadReplayFixture(file);
+    return { snapshot: replayToModel(decodeReplay(buf), items), imported: importReplayBuffer(buf, items) };
+  };
+
+  it('dresses a character that started the recording with nothing on', () => {
+    const { snapshot, imported } = load('se-moon-states.rrf');
+    expect([snapshot.summary.equippedCount, imported.summary.equippedCount]).toEqual([0, 20]);
+  });
+
+  it('keeps the gear of the hits when the character undresses before the end', () => {
+    const { snapshot, imported } = load('hn-magic-lv1.rrf');
+    expect(imported.model).toEqual(snapshot.model);
+    expect(imported.summary.equippedCount).toBe(20);
+  });
+
+  it('changes nothing in a recording without changes', () => {
+    const { snapshot, imported } = load('bio-pyroclastic.rrf');
+    expect(imported).toEqual(snapshot);
   });
 });

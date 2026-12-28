@@ -106,7 +106,7 @@ npx vitest run src/app/replay/__tests__/_tmp-dump.spec.ts
 
 Gotchas that cost time:
 - `JSON.stringify` on decoded packets throws on **BigInt** — pass a replacer.
-- The importer needs the item DB: `importReplayBuffer(buffer, items)`.
+- The importer needs the item DB: `replayToModel(decodeReplay(buffer), items)`.
 - `decodeReplay` wants an `ArrayBuffer`; `loadReplayFixture` already does the slicing.
 
 ## 2b. Build the character with the importer, never by hand
@@ -119,26 +119,18 @@ Retyping any of that into a spec re-implements it, badly and silently: a hand-bu
 one recording's gear came out **44% over** the same build read by the importer, and it looked
 plausible the whole way.
 
-The importer reads `replay.initialInventory`, which is the snapshot at t=0 — so a recording
-that gears up on camera imports as whatever it was wearing at the start. To reach a later
-state, **fold the equip events onto the snapshot and hand that to the same importer**. Both
-sides carry `slot`, the inventory index, so it is an overwrite and not a mapping:
+`replayToModel` reads `replay.initialInventory`, which is the snapshot at t=0 — so a recording
+that gears up on camera comes out as whatever it was wearing at the start. (The import button,
+`importReplayBuffer`, takes the gear of the strongest hit instead.) To reach a given state, let
+`inventoryAt` fold the equip events onto the snapshot and hand that to the same importer:
 
 ```ts
-function modelAt(replay, items, untilMs) {
-  const inv = new Map([...replay.initialInventory].map(([k, r]) => [k, { ...r, cards: [...r.cards] }]));
-  for (const e of replay.equipChanges ?? []) {
-    if (e.time > untilMs) break;
-    const rec = inv.get(e.slot) ?? { slot: e.slot, qty: 1, options: [] };
-    inv.set(e.slot, {
-      ...rec, itemId: e.itemId, refine: e.refine, grade: e.grade,
-      cards: [...(e.cards ?? [])], options: e.options?.length ? e.options : rec.options ?? [],
-      equipped: e.equipped ? e.location : 0,
-    });
-  }
-  return replayToModel({ ...replay, initialInventory: inv }, items);
-}
+const lists = readBagLists(buffer);
+const modelAt = (untilMs) => replayToModel({ ...replay, initialInventory: inventoryAt(replay, untilMs, lists) }, items);
 ```
+
+Do not fold them by hand: rrfparser drops the zeros of an event's `cards`, and after a change
+of map server it names the item by the old slot number. `inventoryAt` reads both off the bag.
 
 That turns a gear-up recording into as many builds as it has states — the gearless control,
 weapon-only, full gear — from one file, which is the matrix §9 wants and normally costs three
@@ -230,9 +222,9 @@ A full dump lands at map change and at the end of the recording, so most files h
 
 That check is worth more than SP_ATK1, because it names the stat instead of leaving you with
 one wrong total: `gn-cart-cannon-gear-states.rrf` matches on all six, which is what made that
-build trustworthy, while `bio-pyroclastic.rrf` reports DES `plus` 60 against the engine's 50
+build trustworthy, while `bio-pyroclastic.rrf` reported DES `plus` 60 against the engine's 50
 and VIT exactly right — ten points, in one named stat, that no amount of staring at ATQ would
-have isolated.
+have isolated. They were the two DES +5 shadow enchants the importer dropped until 28/12/2026.
 
 **Combos are the other thing that goes missing quietly.** A worn item's pt-BR description
 lists its `Conjunto` blocks and names the partners; the build either wears them or it does
@@ -361,7 +353,7 @@ divergence to the chain rather than to a missing item bonus.
 
 ## 4. Rebuild the timeline
 
-- **Weapon**: initial weapon from `importReplayBuffer`, then every `equipChanges` entry
+- **Weapon**: initial weapon from `replayToModel`, then every `equipChanges` entry
   whose `location` carries `EQP_HAND_R` (`location & 0x02`) and is `equipped`. Refine and
   cards come on the change event. Match on the **bit**, not on `=== 34`: 34 is `0x02|0x20`,
   a two-handed weapon that also fills the shield slot, and a one-handed one arrives as

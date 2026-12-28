@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { it } from 'vitest';
 import { decodeReplay } from 'rrfparser';
-import { importReplayBuffer } from '../replay-to-model';
+import { replayToModel } from '../replay-to-model';
 
 const FILE = 'C:/Users/adson/Downloads/REPLACE-ME.rrf';
 /** EFST of the stacking counter (Pontos de Foco = 1346). 0 turns the count off. */
@@ -29,7 +29,7 @@ function buf(p: string) {
 
 it('dump', () => {
   const r: any = decodeReplay(buf(FILE));
-  const { model, learnedSkills, summary }: any = importReplayBuffer(buf(FILE), items);
+  const { model, learnedSkills, summary }: any = replayToModel(r, items);
   const out: string[] = [];
 
   out.push('### character');

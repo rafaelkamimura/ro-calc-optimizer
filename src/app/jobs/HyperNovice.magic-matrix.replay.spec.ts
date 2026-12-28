@@ -87,7 +87,7 @@ function sim(skillValue: string, st: State) {
   const bonus = cls.getJobBonusStatus(JOB_LEVEL);
   const model: any = createMainModel();
   if (st.gear === 'full') Object.assign(model, imported.model);
-  // The importer only ever reports the final loadout, so "weapon only" is rebuilt by
+  // The importer reports a single loadout, the one of the strongest hit, so "weapon only" is rebuilt by
   // keeping the weapon fields (item, refine, cards, enchants) and dropping the rest.
   if (st.gear === 'weapon') for (const k of Object.keys(imported.model)) if (/^weapon/.test(k)) model[k] = imported.model[k];
   model.class = 4307;

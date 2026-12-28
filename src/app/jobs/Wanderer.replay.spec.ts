@@ -65,7 +65,7 @@ const T_SO_ARMA = 42_000;
 const T_COMPLETO = 95_000;
 
 /**
- * Rebuild the model at a point in time. The importer only ever sees the t=0 snapshot, so
+ * Rebuild the model at a point in time. `replayToModel` only ever sees the t=0 snapshot, so
  * the equip events are folded onto it — both sides carry `slot`, the inventory index, so
  * it is an overwrite — and the result goes through `replayToModel` like any other import.
  */
