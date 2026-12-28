@@ -17,7 +17,7 @@ import { calcDmgDps, calcSkillAspd, engineHitsPerSec, floor, formatCalcNumber, i
 import { computeBasicCritRate, computeSkillCritRate, EMPTY_CRIT_RATE } from './crit-rate';
 import { findRotationSkill } from './rotation';
 import { targetReduction } from './target-reduction';
-import { INSIGNIA_ON_TARGET_KEY_BY_ELE, RESIST_REDUCTION_KEYS, RESIST_REDUCTION_KEYS_BY_ELE } from './summary-tables';
+import { FIELD_KEY_BY_ELE, INSIGNIA_ON_TARGET_KEY_BY_ELE, RESIST_REDUCTION_KEYS, RESIST_REDUCTION_KEYS_BY_ELE } from './summary-tables';
 import { DEFAULT_PVP_CONTEXT, DefenderReductionStep, PvpContext, defenderReductionSteps, pvpChannelOf, woeGlobalMultiplier } from './pvp';
 import { AllowLeftWeaponMapper } from 'src/app/constants/allow-left-weapon-mapper';
 import { BasicAttackHand, getHandRates } from './dual-wield';
@@ -191,6 +191,7 @@ function resReductionMultiplier(restRes: number): number {
 /** The damage-taken debuffs with no melee/ranged/magical gate — what the "Debuff no monstro"
  *  stage of every damage kind is traced back to. */
 const TARGET_DEBUFF_KEYS = ['raid', 'lexAeterna'];
+const ELEMENTAL_STAGE_KEYS = ['vi', 'comet', ...RESIST_REDUCTION_KEYS, ...Object.values(FIELD_KEY_BY_ELE)];
 const MASTERY_NOTE = 'Somado depois de todos os multiplicadores — maestria não é escalada por % de dano.';
 const WEAPON_VARIANCE_NOTE = 'A variação da arma é o que separa o dano mínimo do máximo.';
 
@@ -1438,7 +1439,24 @@ export class DamageCalculator {
       + (this.totalBonus['comet'] || 0) * ElementMapper[this.monster.elementName][propertyAtk] / 100;
 
     // Half of a 25, 75, 125 or 175 entry does not fit in two places.
-    return round(this.toPercent(pMultiplier), this.totalBonus['comet'] ? 4 : 2);
+    const elemental = round(this.toPercent(pMultiplier), this.totalBonus['comet'] ? 4 : 2);
+
+    // The attacker's field multiplies that sum, over the same part of the hit: the status ATK
+    // stays out of both. A Firmamento on Betelgeuse with Vulcão Nv3, Pólen and Cometa up reads
+    // 1.116.938.816 (the recording is not in the repo). With 17 points in the sum (2,67) that is
+    // 9,3% over the engine, with ×1,17 on the whole hit 0,4% under it, and with ×1,17 here
+    // (2,50 → 2,925) within 0,003%. Those count two consumables the simulator does not offer, at
+    // the values another recording gives them: Poção Energizante (+2%) and Bênção de Tyr (+20 ATQ).
+    // Each is worth 1%, so telling the last two readings apart leans on them; ruling out the sum
+    // does not. rAthena renewal does add the points (`ratio += val3`).
+    //
+    // Measured: one physical hit, Vulcão Nv3, a target whose table entry is 100. The client gives
+    // the percentages of the other levels, of Dilúvio and Furacão and of magic in the same words,
+    // and never says how they combine: that those multiply too, and that an entry of 0 stays 0, is
+    // read across from this hit.
+    const field = this.totalBonus[FIELD_KEY_BY_ELE[propertyAtk?.toLowerCase()]] || 0;
+
+    return round(elemental * this.toPercent(100 + field), 6);
   }
 
   /** Reductions to the target's elemental resistance, added (in percentage points)
@@ -1451,11 +1469,10 @@ export class DamageCalculator {
    *  resistance by 100%, or 20% on bosses; Geladinho (Bitter Cold, from Jack Frost
    *  Nova) makes the target take +15% Water damage, i.e. −15% Water resistance; Pólen and
    *  Empalamento (Florescer / Pilares de Pedra under Potencializar Magia Nv4) take the
-   *  target's Fire and Earth resistance down by 100%. The Sage fields (Vulcão / Dilúvio /
-   *  Furacão) add to the same modifier from the attacker's side (rAthena renewal
-   *  `ratio += val3`). An Insígnia under the target is not here: it is a factor of its own, in
-   *  getDebuffMultiplier. The key per element lives in RESIST_REDUCTION_KEYS_BY_ELE, shared
-   *  with the element table. */
+   *  target's Fire and Earth resistance down by 100%. A Sage field (Vulcão / Dilúvio /
+   *  Furacão) and an Insígnia under the target are not here: each is a factor of its own, in
+   *  getPropertyMultiplier and getDebuffMultiplier. The key per element lives in
+   *  RESIST_REDUCTION_KEYS_BY_ELE, shared with the element table. */
   private getElementResistReduction(propertyAtk: ElementType) {
     const keys = RESIST_REDUCTION_KEYS_BY_ELE[propertyAtk?.toLowerCase()] ?? [];
 
@@ -1650,7 +1667,7 @@ export class DamageCalculator {
           id: 'atkElemental',
           label: 'Multiplicador elemental',
           value: bValElement,
-          keys: ['vi', 'comet', ...RESIST_REDUCTION_KEYS],
+          keys: ELEMENTAL_STAGE_KEYS,
           percent: this.toPercentBonus(propertyMultiplier),
           inputs: [lastBId],
           kind: 'stage',
@@ -2298,8 +2315,8 @@ export class DamageCalculator {
       // *once*, after the boost, instead of being scaled along with it. Locked to the
       // unit by ElementalMaster.poison-replay.spec.ts.
       total = floor(total * propertyMultiplier);
-      push('Multiplicador elemental', total, ['vi', 'comet', ...RESIST_REDUCTION_KEYS]);
-      emit('elementalMultiplier', 'Multiplicador elemental', total, ['vi', 'comet', ...RESIST_REDUCTION_KEYS], { multiplier: propertyMultiplier });
+      push('Multiplicador elemental', total, ELEMENTAL_STAGE_KEYS);
+      emit('elementalMultiplier', 'Multiplicador elemental', total, ELEMENTAL_STAGE_KEYS, { multiplier: propertyMultiplier });
       total = floor(total * sMatkMultiplier);
       push('S.ATQM', total, ['sMatk']);
       emit('sMatk', 'S.ATQM', total, ['sMatk'], { multiplier: sMatkMultiplier });

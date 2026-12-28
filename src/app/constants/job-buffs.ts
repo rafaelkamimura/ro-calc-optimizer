@@ -342,11 +342,11 @@ const JobBuffsList: ActiveSkillModel[] = [
     // Vulcão / Dilúvio / Furacão (SA_VOLCANO 285, SA_DELUGE 286, SA_VIOLENTGALE 287) — the
     // Sage-line ground fields, one picker because "Apenas 1 magia de terreno pode estar ativa
     // por vez" (bROWiki). Everyone standing in the field deals +10/14/17/19/20% physical and
-    // magical damage of its element: rAthena's renewal battle_attr_fix does
-    // `ratio += val3` on the attacker's status, the same property-modifier stage the target
-    // debuffs below use (see getElementResistReduction). The side effect is the client's
-    // table: Vulcão ATQ and ATQM +10…30 (rAthena `5 + 5 × lv`), Dilúvio HP máx. +5…15%,
-    // Furacão Esquiva +3…15. Tracker card 7eJx6XNmTPFTuRdYzv4L.
+    // magical damage of its element. It multiplies the property modifier the target debuffs
+    // below add to, where rAthena's renewal battle_attr_fix adds to it (`ratio += val3`): see
+    // getPropertyMultiplier. The side effect is the client's table: Vulcão ATQ and ATQM +10…30
+    // (rAthena `5 + 5 × lv`), Dilúvio HP máx. +5…15%, Furacão Esquiva +3…15. Tracker card
+    // 7eJx6XNmTPFTuRdYzv4L.
     name: '_Sage_Field',
     label: 'Terreno Mágico',
     icon: 285,

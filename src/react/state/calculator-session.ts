@@ -105,6 +105,7 @@ import {
   AtkTypeDataModel,
   ElementDataModel,
   RaceDataModel,
+  FIELD_KEY_BY_ELE,
   INSIGNIA_ON_TARGET_KEY_BY_ELE,
   RESIST_REDUCTION_KEYS,
   SkillMultiplierModel,
@@ -4438,6 +4439,7 @@ await ((_event?: unknown) => {
       /^(vct|acd|fctPercent)__/.test(k) ||
       ['range', 'melee', 'criDmg', 'cri', 'criRange', 'perfectHit', 'acd', 'vct', 'vct_inc', 'vctBySkill', 'oratio', 'infection', 'intoxication', 'bitterCold', 'pollen', 'impalement', 'comet', 'quake', 'darkClaw', 'sporeExplosion', 'oleumSanctum', 'gravitation', 'shadowScar', 'acd_magic_wind', 'movementSpeed', 'statusResist', 'wugSkillRatio'].includes(k) ||
       RESIST_REDUCTION_KEYS.includes(k) ||
+      Object.values(FIELD_KEY_BY_ELE).includes(k) ||
       Object.values(INSIGNIA_ON_TARGET_KEY_BY_ELE).includes(k) ||
       /^insignia_ratio_/.test(k)
     );

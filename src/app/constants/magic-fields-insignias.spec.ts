@@ -18,9 +18,9 @@ import { calcSkillAspd } from 'src/app/utils/calc-skill-aspd';
  *
  * The numbers are the client descriptions (ragassets skills.json), which bROWiki's seven
  * pages repeat. How each lands comes from rAthena's renewal code:
- * - a field is `ratio += 10/14/17/19/20` on the attacker's own element in battle_attr_fix;
- * - an Insígnia under the target is where LATAM parts from rAthena (`ratio += 50`): a ×1,5 of
- *   its own on the whole hit, as the client words it;
+ * - a field and an Insígnia under the target are where LATAM parts from rAthena, which adds
+ *   both to the elemental modifier (`ratio += 10/14/17/19/20` and `ratio += 50`). The field
+ *   multiplies that modifier, and the Insígnia is a ×1,5 of its own on the whole hit;
  * - Insígnia Nv3 is `skillratio += 25` on magic of its element;
  * - Insígnia do Vento Nv3 adds 50 to the delay rate of Wind magic.
  * Where rAthena and the client disagree (Vento Nv2, Água Nv3) the client wins.
@@ -113,7 +113,15 @@ describe('Terreno Mágico offers the three fields, one at a time', () => {
   });
 });
 
-describe('a field adds to the property modifier of its own element', () => {
+/**
+ * Measured on a Sky Emperor's Firmamento (5474, physical, Fogo) on Betelgeuse with Vulcão Nv3,
+ * Pólen and Cometa up: 1.116.938.816 (the recording is not in the repo). Over the engine that is
+ * 1,093 with 17 points in the sum, 0,996 with ×1,17 on the whole hit and 1,000 with ×1,17 on the
+ * part the element scales; what those count and lean on is in getPropertyMultiplier. The other
+ * levels, Dilúvio, Furacão, the magic hits and the resisting target below are read across from
+ * that one hit: the client gives their percentages, not how they combine.
+ */
+describe('a field multiplies the property modifier of its own element', () => {
   it.each([
     { field: 'Vulcão Nv 5', hits: FIRE_SKILL, misses: WATER_SKILL },
     { field: 'Dilúvio Nv 5', hits: WATER_SKILL, misses: WIND_SKILL },
@@ -124,24 +132,27 @@ describe('a field adds to the property modifier of its own element', () => {
     expect(simulate({ skill: hits }).skillPropertyMultiplier).toBe(1);
     expect(simulate({ skill: hits, buffs }).skillPropertyMultiplier).toBe(1.2);
     expect(simulate({ skill: misses, buffs }).skillPropertyMultiplier).toBe(1);
+    // Over Cometa a sum would give 1,7.
+    expect(simulate({ skill: hits, buffs: { ...buffs, 'Comet Amp': 'Sim' } }).skillPropertyMultiplier).toBe(1.8);
   });
 
-  it('adds points rather than scaling, as rAthena renewal does (a resisting target)', () => {
+  it('scales the table entry rather than adding points to it (a resisting target)', () => {
     const table = ElementMapper['Water 1'][ElementType.Fire];
     const fire = simulate({ skill: FIRE_SKILL, monster: WATER_LV1, buffs: { _Sage_Field: 'Vulcão Nv 5' } });
 
     expect(table).toBeLessThan(100);
-    expect(fire.skillPropertyMultiplier).toBeCloseTo((table + 20) / 100, 2);
+    expect(fire.skillPropertyMultiplier).toBeCloseTo(table * 1.2 / 100, 4);
   });
 
   it('pays the level step: Vulcão Nv1 is +10%', () => {
     expect(simulate({ skill: FIRE_SKILL, buffs: { _Sage_Field: 'Vulcão Nv 1' } }).skillPropertyMultiplier).toBe(1.1);
   });
 
-  it('stacks with a target debuff on the same modifier (Pólen)', () => {
-    const r = simulate({ skill: FIRE_SKILL, buffs: { _Sage_Field: 'Vulcão Nv 5', Pollen: 'Sim' } });
+  it('multiplies the sum the target debuffs make: ×1,17 over Pólen and Cometa', () => {
+    const debuffs = { Pollen: 'Sim', 'Comet Amp': 'Sim' };
 
-    expect(r.skillPropertyMultiplier).toBe(2.2);
+    expect(simulate({ skill: FIRE_SKILL, buffs: debuffs }).skillPropertyMultiplier).toBe(2.5);
+    expect(simulate({ skill: FIRE_SKILL, buffs: { ...debuffs, _Sage_Field: 'Vulcão Nv 3' } }).skillPropertyMultiplier).toBe(2.925);
   });
 
   it('puts the side effects in the totals', () => {
@@ -202,10 +213,10 @@ describe('an Insígnia under the target: ×1,5 on the whole hit of the element i
     }
   });
 
-  it('is left out of the resist-reduction column, which only holds what the elemental sum adds', () => {
+  it('is left out of the resist-reduction column, as a field is: it only holds what the elemental sum adds', () => {
     const row = buildElementTable({ fireInsigniaOnTarget: 50, deluge: 20, bitterCold: 15 }).find((r) => r.name === 'Water');
 
-    expect(row.elementResistReduction).toBe(35);
+    expect(row.elementResistReduction).toBe(15);
   });
 });
 

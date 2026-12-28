@@ -18,13 +18,13 @@ import { loadReplayFixture } from '../replay/__tests__/load-fixture';
 import { replayToModel } from '../replay/replay-to-model';
 
 /**
- * Firmamento on Betelgeuse: 855 M and 542 M where the simulator shows 200 M and 190 M for the
+ * Firmamento on Betelgeuse: 855 M and 542 M where the simulator shows 222 M and 210 M for the
  * build as posted (163 M and 154 M before 28/12/2026).
  *
  * Two recordings from the same account on 03 and 04/12/2026 (two Sky Emperors, 245/50 and
  * 240/50, sharing one set of gear), each ending in a single Firmamento Nv10 that kills the
- * boss, plus the build the player posted for them. Loaded as posted, the simulator is 4,3×
- * and 2,9× under. Most of that is three things the link as posted did not carry:
+ * boss, plus the build the player posted for them. Loaded as posted, the simulator is 3,9×
+ * and 2,6× under. Most of that is three things the link as posted did not carry:
  *
  *  - **Carta Jitterbug** (27109, with 27108 + 27107): "3% de chance de se transformar em
  *    Grand Pere por 6 segundos … Dano físico e mágico contra oponentes de propriedade Neutro
@@ -73,21 +73,24 @@ import { replayToModel } from '../replay/replay-to-model';
  *    simulator's "Job 70" row, a caster 70 job levels up.
  *
  * With those, the transform and Lex, **03 is within 1%** (858,4 M against 855,1 M). **04 is
- * open**: the engine is 33% over it (721,4 M against 541,9 M).
+ * open**: the engine is 48% over it (800,3 M against 541,9 M).
  *
  * Until 28/12/2026 it was the other way around, 04 within 2% and 03 1,24× under. The rules
  * changed that day, each measured on its own and most of them on recordings the repo does not
  * hold: Ataque Surpresa, Sismo and Garra Sombria add up (the Garra + Sismo pair is on packets in
  * DragonKnight.storm-slash-replay.spec.ts), Cometa joins the elemental sum, the Insígnia under
- * the target is a ×1,5 of its own (magic-fields-insignias.spec.ts), and the costume both
- * characters wear on the head — 400232 [Visual] Homem de Neve — pays during the Festival da
- * Neve, which both recordings fall in (snow-festival-event-bonus.spec.ts).
+ * the target is a ×1,5 of its own and the Vulcão multiplies the elemental sum instead of joining
+ * it (both in magic-fields-insignias.spec.ts), and the costume both characters wear on the head
+ * — 400232 [Visual] Homem de Neve — pays during the Festival da Neve, which both recordings fall
+ * in (snow-festival-event-bonus.spec.ts).
  *
  * **What is left on 04.** The target debuffs are the same six in both files. The Insígnia da
  * Terra is the difference in sight: it goes down on the boss's own cell in both, 2,2 s before
- * the hit on 03 and 0,6 s before it on 04. By the rule it was in both: in the recording that
- * gives the ×1,5 it pays in the same millisecond the unit appears (Nv3 there, Nv1 in these two).
- * Without it 04 reads 1,13× under, so leaving it out is not the answer either.
+ * the hit on 03 and 0,6 s before it on 04. Without it 04 closes to 2%, as if it had not taken
+ * hold yet, but nothing measured says it can take that long: in the recording that gives the ×1,5
+ * it pays within 20 ms of the unit appearing, and a second one there has it by 440 ms (both Nv3;
+ * these two are Nv1). The Vulcão is lit on 04 and not on 03, so its ×1,20 is in this residual too.
+ * It was measured on another recording, and 04 neither confirms nor refutes it.
  *
  * Party recordings stay leads, not evidence. What is pinned as *fact* is the first block:
  * what the two files carry. The residuals are pinned so that whatever closes 04 shows up
@@ -427,23 +430,34 @@ describe('Firmamento on Betelgeuse — what the engine makes of it', () => {
     expect(byName[FOR_ANCESTRAL]).toEqual({ str: 100, melee: 10 });
   });
 
-  it('as posted, with neither proc nor Lex, it is 4,3× and 2,9× under the recordings', () => {
-    expect(DEC_03.packet / simulate(DEC_03).damage).toBeCloseTo(4.269, 2);
-    expect(DEC_04.packet / simulate(DEC_04).damage).toBeCloseTo(2.856, 2);
+  it('as posted, with neither proc nor Lex, it is 3,9× and 2,6× under the recordings', () => {
+    expect(DEC_03.packet / simulate(DEC_03).damage).toBeCloseTo(3.854, 2);
+    expect(DEC_04.packet / simulate(DEC_04).damage).toBeCloseTo(2.578, 2);
   });
 
   it('the Jitterbug transform doubles the hit on a Neutral target, FOR Ancestral adds a fifth', () => {
     const plain = simulate(DEC_03).damage;
     const transformed = simulate(DEC_03, { effects: [JITTERBUG] }).damage;
     const both = simulate(DEC_03, { effects: [JITTERBUG, FOR_ANCESTRAL] }).damage;
-    expect(transformed / plain).toBeCloseTo(1.994, 2);
+    expect(transformed / plain).toBeCloseTo(1.997, 2);
     expect(both / transformed).toBeCloseTo(1.2, 2);
+  });
+
+  it('a Vulcão scales what the element scales and leaves the status ATK alone', () => {
+    const nodes = (field: number) => {
+      const graph = simulate(DEC_03, { state: 'icons', buffs: { _Sage_Field: field } }).calc.damageSummary.skillFormulaGraph.max;
+      return Object.fromEntries(graph.nodes.map((n: any) => [n.id, n]));
+    };
+    const [without, volcano3] = [nodes(0), nodes(13)];
+    expect(without['atkElemental'].percent).toBe(150);
+    expect(volcano3['atkElemental'].percent).toBe(192.5);
+    expect(volcano3['statusAtk'].value).toBe(without['statusAtk'].value);
   });
 
   it('the pet is worth ×1,24 where Manejo Perfeito is down, and nothing where it is up', () => {
     const with03 = simulate(DEC_03, { state: 'icons', effects: [JITTERBUG, FOR_ANCESTRAL], pet: true }).damage;
     const without03 = simulate(DEC_03, { state: 'icons', effects: [JITTERBUG, FOR_ANCESTRAL] }).damage;
-    expect(with03 / without03).toBeCloseTo(1.239, 2);
+    expect(with03 / without03).toBeCloseTo(1.244, 2);
     expect(simulate(DEC_04, { state: 'icons', effects: [JITTERBUG], pet: true }).damage)
       .toBe(simulate(DEC_04, { state: 'icons', effects: [JITTERBUG] }).damage);
   });
@@ -463,12 +477,12 @@ describe('Firmamento on Betelgeuse — what the engine makes of it', () => {
     expect(simulate(DEC_04, { ...read, consumed: [...STICKS, MYSTIC_POWDER], buffs: JOB_70_CASTER }).missingAttributes).toEqual({});
   });
 
-  it('04 reads 33% over with the state, the pet and the attributes read from the file, the transform and Lex', () => {
-    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG] })).toBeCloseTo(0.787, 2);
-    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG], pet: true, attributes: 'game' })).toBeCloseTo(0.751, 2);
+  it('04 reads 48% over with the state, the pet and the attributes read from the file, the transform and Lex', () => {
+    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG] })).toBeCloseTo(0.709, 2);
+    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG], pet: true, attributes: 'game' })).toBeCloseTo(0.677, 2);
     // FOR Ancestral came 421 ms late, and counting it would take the engine further over. (Not
     // with `attributes: 'game'`, which would cancel its +100: the game's FOR at the hit has none.)
-    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG, FOR_ANCESTRAL], pet: true })).toBeCloseTo(0.65, 2);
+    expect(shortBy(DEC_04, { state: 'icons', effects: [JITTERBUG, FOR_ANCESTRAL], pet: true })).toBeCloseTo(0.586, 2);
   });
 
   it('03 closes to 1% the same way, with the Vulcão out of it', () => {
@@ -480,14 +494,14 @@ describe('Firmamento on Betelgeuse — what the engine makes of it', () => {
     expect(shortBy(DEC_03, { state: 'icons', effects: procs, pet: true, attributes: 'game', aliviar: 4 })).toBeCloseTo(0.83, 2);
   });
 
-  it('the Insígnia da Terra goes down 2,2 s before the 03 hit and 0,6 s before the 04 one; without it both read under', () => {
+  it('the Insígnia da Terra goes down 2,2 s before the 03 hit and 0,6 s before the 04 one; without it 03 opens and 04 closes to 2%', () => {
     for (const [rec, msBefore] of [[DEC_03, 2186], [DEC_04, 585]] as [Recording, number][]) {
       const casts = replay(rec).skillCasts.filter((c: any) => c.skillId === INSIGNIA_DA_TERRA && c.time < hitOf(rec).time);
       expect(casts.map((c: any) => hitOf(rec).time - c.time)).toEqual([msBefore]);
     }
     const read = { state: 'icons', pet: true, attributes: 'game', buffs: { _Sorcerer_Insignia_Target_4: 0 } } as const;
     expect(shortBy(DEC_03, { ...read, effects: [JITTERBUG, FOR_ANCESTRAL] })).toBeCloseTo(1.494, 2);
-    expect(shortBy(DEC_04, { ...read, effects: [JITTERBUG] })).toBeCloseTo(1.127, 2);
+    expect(shortBy(DEC_04, { ...read, effects: [JITTERBUG] })).toBeCloseTo(1.016, 2);
   });
 
   it.each([[DEC_03, 92_968], [DEC_04, 77_167]])('the event HP of [Visual] Homem de Neve is in the max HP (%#)', (rec, bar) => {
@@ -546,7 +560,7 @@ describe('Firmamento on Betelgeuse — the 04 hit as a share link', () => {
     expect(linkOf(recorded(), ALIVIAR).length).toBeLessThan(4000);
   });
 
-  it('reopens on the number it was made from: 721,4 M', () => {
+  it('reopens on the number it was made from: 800,3 M', () => {
     const rb = recorded();
     const direct = firmamento(rb, ALIVIAR, [JITTERBUG]);
 
@@ -554,7 +568,7 @@ describe('Firmamento on Betelgeuse — the 04 hit as a share link', () => {
     const reopened = firmamento(resolveBuild({ share: linkOf(rb, ALIVIAR) }, dataset), shared.battle!.relieveLevel!, shared.battle!.effects!);
 
     expect(reopened).toBe(direct);
-    expect(direct).toBe(721_422_067);
+    expect(direct).toBe(800_317_160);
   });
 
   it('Lex Aeterna and Aliviar Nv5 cancel: the same build with neither lands on the same number', () => {
