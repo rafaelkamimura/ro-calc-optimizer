@@ -1,0 +1,24 @@
+{
+  "type": "patch",
+  "logs": [
+    "Mestre Celestial: as fórmulas do Rebalance - 21/12/2022 passam a usar o Kihop de +20% por nível (+100% no Nv 5) e o teto da Fúria Solar, Lunar e Estelar, de 25% por nível da habilidade (+75% no Nv 3). Sem o teto, o dano com a Fúria ativa saía inflado nessa prévia; sem o Kihop novo, o dano sem ela saía um pouco baixo.",
+    "Rebalance - 21/12/2022: o bônus de Maestria da Guarda em Golpe do Destino estava dez vezes maior, e Lança da Justiça, Palma Fervorosa, Mahou da Trovoada e Mahou do Dragão Áureo saíam mais fracos do que nas tabelas desse rebalanceamento.",
+    "Rebalance - 21/12/2022: Explosão de Faíscas passa a ignorar a DEF do alvo, Poder Esmagador passa a exigir Machado e Determinação mantém +250% no ataque básico (+100% contra Humanoide e Anjo), em vez dos valores antigos.",
+    "Punho Labareda causa mais dano contra Demônio e Bruto, como diz a descrição da habilidade no jogo; o bônus de Demônio estava indo para Humanoide.",
+    "Exorcizar Assombração volta a ficar mais forte dentro do Totem de Tutela nas fórmulas atuais do LATAM (1.250% no Nv 5, em vez de 750%)."
+  ],
+  "logs_es": [
+    "Emperador Celestial: las fórmulas del Rebalance - 21/12/2022 pasan a usar el Kihop de +20% por nivel (+100% en Nv 5) y el tope de la Ira Solar, Lunar y Estelar, de 25% por nivel de la habilidad (+75% en Nv 3). Sin el tope, el daño con la Ira activa salía inflado en esa vista previa; sin el Kihop nuevo, el daño sin ella salía un poco bajo.",
+    "Rebalance - 21/12/2022: la bonificación de Maestría de Espada y de Lanza en Golpe del Destino era diez veces mayor, y Lança da Justiça, Palma Ardiente, Cañón Atronador y Cañón del Dragón Dorado salían más débiles que en las tablas de ese rebalanceo.",
+    "Rebalance - 21/12/2022: Explosión de Chispas pasa a ignorar la DEF del objetivo, Poder Aplastante pasa a exigir Hacha y Vigor (Caballero Dragón) mantiene +250% en el ataque básico (+100% contra Humanoide y Ángel), en lugar de los valores antiguos.",
+    "Lanzallamas Masivo inflige más daño contra Demonio y Bruto, como indica la descripción de la habilidad en el juego; la bonificación de Demonio estaba yendo a Humanoide.",
+    "Exorcismo de Almas vuelve a ser más fuerte dentro del Tótem del Tutelar con las fórmulas actuales de LATAM (1.250% en Nv 5, en lugar de 750%)."
+  ],
+  "logs_en": [
+    "Sky Emperor: the Rebalance - 21/12/2022 formulas now use Kihop at +20% per level (+100% at Lv 5) and the ceiling on Solar, Lunar and Stellar Wrath, 25% per skill level (+75% at Lv 3). Without the ceiling, damage with a Wrath active came out inflated in that preview; without the new Kihop, damage without one came out slightly low.",
+    "Rebalance - 21/12/2022: the Spear Sword Mastery bonus on Overslash was ten times too high, and Grand Judgement, Second Flame, Thundering Cannon and Golden Dragon Cannon came out weaker than in that rebalance's tables.",
+    "Rebalance - 21/12/2022: Spark Blaster now ignores the target's DEF, Mighty Smash now requires an Axe and Vigor keeps +250% on basic attacks (+100% against Demi-Human and Angel) instead of the old values.",
+    "Massive Flame Blaster deals more damage against Demon and Brute, as the in-game skill description states; the Demon bonus was going to Demi-Human.",
+    "Exorcism of Malicious Soul is stronger inside the Totem of Tutelary again under the current LATAM formulas (1,250% at Lv 5 instead of 750%)."
+  ]
+}

@@ -67,7 +67,7 @@ describe('February rebalance coverage and isolation', () => {
   it.each([
     [ClassName.ArchMage,'Frozen Slash',5,4900], [ClassName.DragonKnight,'Hack and Slasher',10,7700],
     [ClassName.Windhawk,'Crescive Bolt',10,12220], [ClassName.ShadowCross,'Eternal Slash',5,1325],
-    [ClassName.AbyssChaser,'Abyss Square',5,2850], [ClassName.Inquisitor,'Second Flame',5,14600],
+    [ClassName.AbyssChaser,'Abyss Square',5,2850],
     [ClassName.ImperialGuard,'Shield Shooting',5,14900], [ClassName.Troubadour,'Rose Blossom',5,10200],
     [ClassName.Trouvere,'Metallic Fury',5,13000], [ClassName.Cardinal,'Framen',5,4750],
     [ClassName.Biolo,'Explosive Powder',5,3150], [ClassName.ElementalMaster,'Diamond Storm',5,8150],
@@ -78,6 +78,63 @@ describe('February rebalance coverage and isolation', () => {
   ])('%s: %s Nv%i = %i%%', (name, skillName, level, expected) => {
     const cls = job(name as ClassName);
     expect(cls.getAtkSkills('rebalance-2026-02').find(s => s.name === skillName).formula(input(cls,level as number))).toBeCloseTo(expected as number);
+  });
+
+  // Where the February articles contradict the notice they document. Each expected value
+  // comes from outside them: the notice (Divine Pride comment 12421, items 7.2 and 13.8,
+  // and its separate translation at ronews.ginyuki.com/2022/12/20/post_5622.html) or a
+  // client's own per-level table. See "Source reconciliation" in docs/skill-versions.md.
+  const later = (name: ClassName, skillName: string, level: number, active: Record<string, number> = {}, learned: Record<string, number> = {}, change: (i: AtkSkillFormulaInput) => void = () => {}) => {
+    const cls = job(name);
+    const i = input(cls, level, active, learned);
+    change(i);
+    return cls.getAtkSkills('rebalance-2026-02').find(s => s.name === skillName).formula(i);
+  };
+  const versus = (...names: string[]) => (i: AtkSkillFormulaInput) => { i.monster.isRace = (...races: string[]) => races.some(r => names.includes(r)); };
+
+  it('pays Overslash 250% per mastery level at Nv10, not 2500%', () => {
+    expect(later(ClassName.ImperialGuard, 'Overslash', 10)).toBe(1600);
+    expect(later(ClassName.ImperialGuard, 'Overslash', 10, {}, {'Spear & Sword Mastery':1})).toBe(1850);
+    expect(later(ClassName.ImperialGuard, 'Overslash', 10, {}, {'Spear & Sword Mastery':10})).toBe(4100);
+  });
+
+  it('keeps the two skills this notice never mentions on their previous tables', () => {
+    expect([1,2,10].map(level => later(ClassName.ImperialGuard, 'Grand Judgement', level))).toEqual([1750,3250,15250]);
+    expect(later(ClassName.ImperialGuard, 'Grand Judgement', 10, {}, {}, versus('insect'))).toBe(16850);
+    expect([1,2,3,4,5].map(level => later(ClassName.Inquisitor, 'Second Flame', level))).toEqual([3100,6000,8900,11800,14700]);
+  });
+
+  it.each([ClassName.Shinkiro, ClassName.Shiranui])('scales both late cannons with Darkening Cannon per level (%s)', name => {
+    const dark = {'Darkening Cannon':10};
+    expect([1,2,10].map(level => later(name, 'Thundering Cannon', level))).toEqual([1450,2400,10000]);
+    expect([1,10].map(level => later(name, 'Thundering Cannon', level, {}, dark))).toEqual([2150,17000]);
+    expect([1,2,10].map(level => later(name, 'Golden Dragon Cannon', level))).toEqual([1400,2350,9950]);
+    expect([1,10].map(level => later(name, 'Golden Dragon Cannon', level, {}, dark))).toEqual([1550,11450]);
+  });
+
+  it.each(['current','rebalance-2026-02'] as const)('keeps the Meister conditions the retuned ratios do not touch (%s)', version => {
+    const skills = job(ClassName.Meister).getAtkSkills(version);
+    expect(skills.find(s => s.name === 'Spark Blaster')).toMatchObject({isIgnoreDef:true, isIgnoreSDef:true});
+    const verify = skills.find(s => s.name === 'Mighty Smash').verifyItemFn;
+    const holding = (type: string) => ({weapon:{isType:(...types: string[]) => types.includes(type)}}) as unknown as AtkSkillFormulaInput;
+    expect(verify(holding('axe'))).toBe('');
+    expect(verify(holding('twohandAxe'))).toBe('');
+    expect(verify(holding('sword'))).toBe('Machado');
+  });
+
+  it.each([['current',21500,23000], ['rebalance-2026-02',23000,24500]] as const)('raises Massive Flame Blaster against Demon and Brute only (%s)', (version, base, raised) => {
+    const cls = job(ClassName.Inquisitor);
+    const skill = cls.getAtkSkills(version).find(s => s.name === 'Massive Flame Blaster');
+    const against = (race: string) => { const i = input(cls, 10); versus(race)(i); return skill.formula(i); };
+    expect(['demon','brute'].map(against)).toEqual([raised,raised]);
+    expect(['demihuman','dragon'].map(against)).toEqual([base,base]);
+  });
+
+  it.each(['current','rebalance-2026-02'] as const)('raises Exorcism of Malicious Soul inside Totem of Tutelary (%s)', version => {
+    const cls = job(ClassName.SoulAscetic);
+    const skill = cls.getAtkSkills(version).find(s => s.name === 'Exorcism of Malicious Soul');
+    expect([1,2,3,4,5].map(level => skill.formula(input(cls, level)))).toEqual([150,300,450,600,750]);
+    expect([1,2,3,4,5].map(level => skill.formula(input(cls, level, {'Totem of Tutelary':1})))).toEqual([250,500,750,1000,1250]);
   });
 
   it('resolves conditional states and preserves split Hyper Novice packets', () => {

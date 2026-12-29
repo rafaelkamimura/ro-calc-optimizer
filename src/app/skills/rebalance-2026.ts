@@ -23,6 +23,7 @@ const linear = (base: number, perLevel: number, trait: 'pow' | 'spl' | 'con', co
   i => scale(i, base + lv(i) * perLevel + i.status[trait === 'pow' ? 'totalPow' : trait === 'spl' ? 'totalSpl' : 'totalCon'] * coefficient);
 const race = (i: Input, ...names: Parameters<Input['monster']['isRace']>) => i.monster.isRace(...names);
 const climax = (i: Input) => state(i, 'Climax');
+const needsAxe: NonNullable<AtkSkillModel['verifyItemFn']> = i => i.weapon.isType('axe', 'twohandAxe') ? '' : 'Machado';
 const part = (formula: Formula, element: ElementType, isMatk = true, hit = 1): NonNullable<AtkSkillModel['part2']> =>
   ({ isIncludeMain: false, element, isMatk, isMelee: false, hit, formula });
 
@@ -99,16 +100,20 @@ export const REBALANCE_2026_PATCHES: Record<string, Patch> = {
   'Third Punish': { formula: linear(350, 1500, 'pow', 10), totalHit: 3, canCri: true },
   'Second Judgement': { formula: linear(150, 2600, 'pow', 7), hit: 3 },
   'Third Consecration': { formula: linear(0, 700, 'pow', 10), totalHit: 5 },
-  'Second Flame': { formula: linear(100, 2900, 'pow', 9) },
+  // Second Flame and Grand Judgement are not in this notice: both stay on the client's own
+  // table. The article's base 100 and 1250/lv repeat the typos of its previous version.
+  'Second Flame': { formula: linear(200, 2900, 'pow', 9) },
   'Third Flame Bomb': { formula: i => scale(i, lv(i) * 650 + pow(i) * 10 + i.maxHp / 5), totalHit: i => Math.max(1, Math.min(3, Math.ceil(state(i, 'Total Spirit') / 5))) },
   'Oleum Sanctum': { formula: linear(500, 2000, 'pow', 5) },
   'Explosion Blaster': { formula: i => scale(i, (active(i, 'Oleum Sanctum') ? 350 : 0) + lv(i) * (active(i, 'Oleum Sanctum') ? 3450 : 2400) + pow(i) * (active(i, 'Oleum Sanctum') ? 15 : 10)), canCri: true },
-  'Massive Flame Blaster': { formula: i => scale(i, lv(i) * (race(i, 'demihuman', 'brute') ? 2450 : 2300) + pow(i) * 15), canCri: true },
+  'Massive Flame Blaster': { formula: i => scale(i, lv(i) * (race(i, 'demon', 'brute') ? 2450 : 2300) + pow(i) * 15), canCri: true },
 
-  'Overslash': { formula: i => scale(i, lv(i) * (160 + learned(i, 'Spear & Sword Mastery') * 250) + pow(i) * 7), totalHit: i => (i.stack ?? 1) >= 4 ? 7 : (i.stack ?? 1) >= 2 ? 5 : 3, minStack: 1, maxStack: 4, defaultStack: 1 },
+  // The notice raises the mastery term from 100 to 250 *at Nv10*, so 25 per skill level. The
+  // article prints 250 inside the per-level bracket, which would pay it ten times over.
+  'Overslash': { formula: i => scale(i, lv(i) * (160 + learned(i, 'Spear & Sword Mastery') * 25) + pow(i) * 7), totalHit: i => (i.stack ?? 1) >= 4 ? 7 : (i.stack ?? 1) >= 2 ? 5 : 3, minStack: 1, maxStack: 4, defaultStack: 1 },
   'Shield Shooting': { formula: i => scale(i, 650 + lv(i) * (2850 + learned(i, 'Shield Mastery') * 50) + pow(i) * 7 + (i.equipmentBonus.shield?.weight ?? 0) + (i.equipmentBonus.shield?.refine ?? 0) * 25) },
   'Cross Rain': { formula: i => scale(i, lv(i) * (active(i, 'Holy Shield') ? 450 + learned(i, 'Spear & Sword Mastery') * 15 : 320 + learned(i, 'Spear & Sword Mastery') * 10) + spl(i) * 7), totalHit: 8 },
-  'Grand Judgement': { formula: i => scale(i, (race(i, 'plant', 'insect') ? 350 : 250) + lv(i) * (race(i, 'plant', 'insect') ? 1650 : 1250) + pow(i) * 7) },
+  'Grand Judgement': { formula: i => scale(i, (race(i, 'plant', 'insect') ? 350 : 250) + lv(i) * (race(i, 'plant', 'insect') ? 1650 : 1500) + pow(i) * 7) },
   'Judgement Cross': { formula: i => scale(i, lv(i) * (race(i, 'plant', 'insect') ? 2100 : 1950) + spl(i) * 10), hit: 10 },
 
   'Sound Blend': { formula: i => scale(i, lv(i) * 120 + spl(i) * 0.5 * learned(i, 'Stage Manner')) },
@@ -139,9 +144,9 @@ export const REBALANCE_2026_PATCHES: Record<string, Patch> = {
   'Axe Stomp': { formula: linear(400, 950, 'pow', 5), totalHit: i => i.weapon.isType('twohandAxe') ? 3 : 1 },
   'Activation Attack Machine': { formula: i => (lv(i) * 100 + pow(i) * 5) * i.monster.data.level / 100, hitEveryNSec: 1 },
   'Rush Quake': { formula: i => scale(i, lv(i) * (race(i, 'formless', 'insect') ? 3750 : 3600) + pow(i) * 10) },
-  'Spark Blaster': { formula: linear(250, 900, 'pow', 7), totalHit: 2 },
+  'Spark Blaster': { formula: linear(250, 900, 'pow', 7), totalHit: 2, isIgnoreDef: true, isIgnoreSDef: true },
   'Triple Laser': { formula: linear(550, 900, 'pow', 12), totalHit: 3, canCri: true },
-  'Mighty Smash': { formula: i => scale(i, (active(i, 'Axe Stomp') ? 50 : 25) + lv(i) * 180 + pow(i) * (active(i, 'Axe Stomp') ? 10 : 7)), totalHit: i => active(i, 'Axe Stomp') ? 7 : 5 },
+  'Mighty Smash': { formula: i => scale(i, (active(i, 'Axe Stomp') ? 50 : 25) + lv(i) * 180 + pow(i) * (active(i, 'Axe Stomp') ? 10 : 7)), totalHit: i => active(i, 'Axe Stomp') ? 7 : 5, verifyItemFn: needsAxe },
 
   'The Vigilante at Night': { formula: i => i.weapon.isSubType('Gatling Gun') ? aimed(i, 0, 300, 100, 2) : aimed(i, 800, 700, 200, 3), totalHit: i => i.weapon.isSubType('Gatling Gun') ? 7 : 4 },
   'Only One Bullet': { formula: i => aimed(i, 1200, i.weapon.isSubType('Rifle') ? 3000 : 3400, 350, 3) },
@@ -174,8 +179,12 @@ export const REBALANCE_2026_PATCHES: Record<string, Patch> = {
   'Kunai - Refraction': { formula: i => scale(i, 200 + lv(i) * (360 + learned(i, 'Kunai - Rotation') * 10) + pow(i) * 5), totalHit: 8, hit: 3 },
   'Red Flame Cannon': { formula: i => scale(i, 500 + lv(i) * (1000 + learned(i, 'Darkening Cannon') * 70) + spl(i) * 5), hit: 3 },
   'Cold Blooded Cannon': { formula: i => scale(i, 350 + lv(i) * (850 + learned(i, 'Darkening Cannon') * 40) + spl(i) * 5), hit: 6 },
-  'Thundering Cannon': { formula: i => scale(i, 500 + lv(i) * (450 + learned(i, 'Darkening Cannon') * 70) + spl(i) * 5), hit: 2 },
-  'Golden Dragon Cannon': { formula: i => scale(i, 450 + lv(i) * 950 + learned(i, 'Darkening Cannon') * 15 + spl(i) * 5) },
+  // 13600% -> 10000% at Nv10 in the notice, and 1450/2400/…/10000 in the iRO client table:
+  // 500 + 950/lv. The article's 450/lv is a typo that lands on 5000%.
+  'Thundering Cannon': { formula: i => scale(i, 500 + lv(i) * (950 + learned(i, 'Darkening Cannon') * 70) + spl(i) * 5), hit: 2 },
+  // The client tables pay Darkening Cannon ×15 to ×150 across the ten levels, so it belongs
+  // inside the per-level bracket, where the article's previous version had it.
+  'Golden Dragon Cannon': { formula: i => scale(i, 450 + lv(i) * (950 + learned(i, 'Darkening Cannon') * 15) + spl(i) * 5) },
   'Darkening Cannon': { formula: linear(450, 950, 'spl', 5), hit: 2 },
   'Shadow - Nightmare': { formula: i => scale(i, 18000 + pow(i) * 10) * (active(i, '_Preview_Nightmare') ? 1.5 : 1), hit: 4 },
   'Kunai - Nightmare': { formula: i => scale(i, 18000 + pow(i) * 10) * (active(i, '_Preview_Nightmare') ? 1.5 : 1), hit: 8 },
@@ -243,8 +252,8 @@ export const REBALANCE_2022_PATCHES: Record<string, Patch> = {
   // The 28/10/2026 LATAM client prints exactly this bundle's tables for both blasters and
   // says of each "Tem chance do ataque ser crítico. A chance é igual ao CRIT do usuário."
   'Explosion Blaster': { formula: i => scale(i, lv(i) * (active(i, 'Oleum Sanctum') ? 3200 : 2800) + pow(i) * 15), canCri: true },
-  'Second Flame': { formula: linear(200, 2900, 'pow', 9) },
-  'Massive Flame Blaster': { formula: i => scale(i, lv(i) * (race(i, 'demihuman', 'brute') ? 2300 : 2150) + pow(i) * 15), canCri: true },
+  // The client's second column is headed "ATQ (Demônio e Bruto)".
+  'Massive Flame Blaster': { formula: i => scale(i, lv(i) * (race(i, 'demon', 'brute') ? 2300 : 2150) + pow(i) * 15), canCri: true },
   'Overslash': { ...REBALANCE_2026_PATCHES['Overslash'], formula: i => scale(i, lv(i) * (120 + learned(i, 'Spear & Sword Mastery') * 10) + pow(i) * 5) },
   // Korean final notice: Nv5, mastery10, shield150/+10 = 12840%, not the
   // English translation's 14440%. Historical rAthena supplies 1400 + 2100*Lv.
@@ -252,7 +261,6 @@ export const REBALANCE_2022_PATCHES: Record<string, Patch> = {
   // only agrees at Nv5. The POD, shield weight and refine terms stay the article's: the
   // client names them without numbers.
   'Shield Shooting': { formula: i => scale(i, 400 + lv(i) * (2300 + learned(i, 'Shield Mastery') * 15) + pow(i) * 5 + (i.equipmentBonus.shield?.weight ?? 0) + (i.equipmentBonus.shield?.refine ?? 0) * 4) },
-  'Grand Judgement': { formula: i => scale(i, (race(i, 'plant', 'insect') ? 350 : 250) + lv(i) * (race(i, 'plant', 'insect') ? 1650 : 1500) + pow(i) * 7) },
   'Cross Rain': { formula: i => scale(i, lv(i) * (active(i, 'Holy Shield') ? 450 + learned(i, 'Spear & Sword Mastery') * 10 : 320 + learned(i, 'Spear & Sword Mastery') * 5) + spl(i) * 5), totalHit: 15 },
   'Metallic Fury': { formula: i => scale(i, lv(i) * 2200 + spl(i) * 1.5 * learned(i, 'Stage Manner')), getElement: (_, i) => i.ammoElement ?? ElementType.Neutral, part2: { ...part(i => active(i, '_Debuf_Sonic_Brand') ? scale(i, lv(i) * (2200 + 300 * (i.stack ?? 1)) + spl(i) * 1.5 * learned(i, 'Stage Manner')) : 0, ElementType.Neutral), element: undefined }, minStack: 1, maxStack: 5, defaultStack: 1 },
   'Rhythm Shooting': { formula: i => scale(i, (active(i, '_Debuf_Sonic_Brand') ? 300 : 200) + lv(i) * (active(i, '_Debuf_Sonic_Brand') ? 220 : 120) + con(i) * 3 * learned(i, 'Stage Manner')), totalHit: 3 },
@@ -267,7 +275,7 @@ export const REBALANCE_2022_PATCHES: Record<string, Patch> = {
   'Axe Stomp': { ...REBALANCE_2026_PATCHES['Axe Stomp'], formula: linear(350, 850, 'pow', 5) },
   'Spark Blaster': { formula: linear(250, 750, 'pow', 7), totalHit: 2, isIgnoreDef: true, isIgnoreSDef: true },
   'Triple Laser': { formula: linear(300, 600, 'pow', 10), totalHit: 3, canCri: true },
-  'Mighty Smash': { formula: i => scale(i, (active(i, 'Axe Stomp') ? 150 : 100) + lv(i) * 300 + pow(i) * 7), totalHit: i => active(i, 'Axe Stomp') ? 5 : 3, verifyItemFn: i => i.weapon.isType('axe', 'twohandAxe') ? '' : 'Machado' },
+  'Mighty Smash': { formula: i => scale(i, (active(i, 'Axe Stomp') ? 150 : 100) + lv(i) * 300 + pow(i) * 7), totalHit: i => active(i, 'Axe Stomp') ? 5 : 3, verifyItemFn: needsAxe },
 
   'Only One Bullet': { formula: i => aimed(i, 800, i.weapon.isSubType('Rifle') ? 1350 : 1500, 350, 3) },
   'Spiral Shooting': { ...REBALANCE_2026_PATCHES['Spiral Shooting'], formula: i => i.weapon.isSubType('Rifle') ? aimed(i, 1200, 1700, 150, 3) : aimed(i, 1000, 1500, 150, 3) },
@@ -275,7 +283,6 @@ export const REBALANCE_2022_PATCHES: Record<string, Patch> = {
   'Wild Fire': { formula: i => aimed(i, 1000, i.weapon.isSubType('Shotgun') ? 2450 : 2300, 500, 3) },
   'Basic Grenade': { formula: i => grenade(i, 1000, 950, 50, 5), hit: 2 },
   'Hasty Fire in the Hole': { formula: i => grenade(i, 1500, 1050, 20, 3), totalHit: 3, hit: 2 },
-  'Exorcism of Malicious Soul': { formula: i => scale(i, (lv(i) * 150 + learned(i, 'Soul Mastery') * 2 + spl(i)) * (state(i, 'Total Soul') || 1)) },
   'Talisman of Blue Dragon': { formula: i => talisman(i, mandala(i) ? 350 : 250, mandala(i) ? 1650 : 1450), hit: 1 },
   'Talisman of White Tiger': { formula: i => talisman(i, 350, mandala(i) ? 1350 : 950), hit: 2 },
   'Talisman of Red Phoenix': { formula: i => talisman(i, mandala(i) ? 1200 : 1000, mandala(i) ? 1300 : 900), hit: 3 },

@@ -5,7 +5,6 @@ import { RuneKnight } from './RuneKnight';
 import { ActiveSkillModel, AtkSkillFormulaInput, AtkSkillModel, PassiveSkillModel } from './_character-base.abstract';
 import { ClassName } from './_class-name';
 import type { AdditionalBonusInput } from '../models/info-for-class.model';
-import { isLatamBaseline } from '../skills/skill-formula-version';
 
 const jobBonusTable: Record<number, [number, number, number, number, number, number]> = {
   1: [1, 0, 0, 0, 0, 0],
@@ -377,8 +376,9 @@ export class DragonKnight extends RuneKnight {
 
   override setAdditionalBonus(params: AdditionalBonusInput) {
     super.setAdditionalBonus(params);
-    if (isLatamBaseline(params.model.skillFormulaVersion) && this.isSkillActive('Vigor')) {
-      // The existing control selects Nv10; the third rebalance raises 200/50 to 250/100.
+    if (params.model.skillFormulaVersion !== 'pre-rebalance' && this.isSkillActive('Vigor')) {
+      // The existing control selects Nv10; the third rebalance raises 200/50 to 250/100, and
+      // the fourth (21/12/2022) leaves it there.
       params.totalBonus.flatBasicDmg = (params.totalBonus.flatBasicDmg || 0) + 50;
       params.totalBonus.vigorBasicRaceDmg = (params.totalBonus.vigorBasicRaceDmg || 0) + 50;
     }

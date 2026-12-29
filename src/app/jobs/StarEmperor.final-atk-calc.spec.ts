@@ -100,3 +100,41 @@ describe('The class ATQ adjustment explains itself', () => {
     expect(star(0).getFinalAtkCalc(ATK, info(target('m')))).toBeUndefined();
   });
 });
+
+describe('The class ATQ adjustment under the December 2022 rebalance', () => {
+  /** Same character as above, on the formulas a build picks. */
+  const on = (version: string, size: string) => {
+    const i = info(target(size));
+    (i.model as any).skillFormulaVersion = version;
+    return i;
+  };
+
+  // The announcement only prints Lv5 (85% -> 100%); the per-level column is the kROM
+  // client's, https://www.divine-pride.net/database/skill/424.
+  it.each([[1, 200], [2, 400], [3, 600], [4, 800], [5, 1000]])('pays Kihop Nv %i in even steps of 20 points', (level, bonus) => {
+    expect(star(level).modifyFinalAtk(1000, on('rebalance-2026-02', 'm'))).toBe(1000 + bonus);
+  });
+
+  it.each([[1, 250], [2, 400], [3, 550], [4, 700], [5, 850]])('leaves Kihop Nv %i as it is on the other two versions', (level, bonus) => {
+    expect(star(level).modifyFinalAtk(1000, on('current', 'm'))).toBe(1000 + bonus);
+    expect(star(level).modifyFinalAtk(1000, on('pre-rebalance', 'm'))).toBe(1000 + bonus);
+  });
+
+  it('prints the capped Fúria and still closes on what modifyFinalAtk returns', () => {
+    const c = star(5, 'Wrath of');
+    const i = on('rebalance-2026-02', 'l');
+    const calc = c.getFinalAtkCalc(ATK, i);
+
+    // 14.041 × 2 = 28.082, × 1,75 = 49.143,5. Uncapped, Estelar would pay +215%.
+    expect(rowLabels(calc)).toEqual([
+      'ATQ arredondado p/ baixo',
+      'Kihop Nv 5 (+100%)',
+      'Fúria Estelar: (nível 235 + SOR 133 + DES 134 + FOR 143) ÷ 3 = 215%, limitado a 75%',
+      '× Fúria Estelar',
+      'ATQ (ajuste de classe)',
+    ]);
+    expect(calc.rows[2].display).toBe('+75%');
+    expect(lastRow(calc).display).toBe('49.143');
+    expect(floor(c.modifyFinalAtk(ATK, i))).toBe(49_143);
+  });
+});
