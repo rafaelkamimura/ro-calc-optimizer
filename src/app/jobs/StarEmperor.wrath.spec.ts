@@ -131,3 +131,51 @@ describe('Wrath skills — player target', () => {
     expect(star('Wrath of Sun').getWrathAtkBonus(info({ ...BASE, monster: player }))).toBe(WITHOUT_STR);
   });
 });
+
+/**
+ * The 21/12/2022 kRO rebalance caps the three Wraths at (skill level × 25)% — 75% at Lv3
+ * — where LATAM's own client still prints no ceiling. Sources: the announcement (14.2,
+ * https://www.divine-pride.net/forum/index.php?/topic/3723-kro-jobs-improvement-project/page/14/#comment-12421)
+ * and a separate translation of the Korean maintenance notice
+ * (https://ronews.ginyuki.com/2022/12/20/post_5622.html, item 14).
+ */
+describe('Wrath skills — the ceiling the December 2022 rebalance adds', () => {
+  const at = (version: string | undefined, opts: Partial<typeof BASE>, size: string) => {
+    const i = info({ ...BASE, ...opts, monster: target(size) });
+    (i.model as any).skillFormulaVersion = version;
+    return star('Wrath of Sun', 'Wrath of Moon', 'Wrath of').getWrathAtkBonus(i);
+  };
+
+  it.each(['s', 'm', 'l'])('stops at 75% against a %s target', (size) => {
+    expect(at('rebalance-2026-02', {}, size)).toBe(75);
+  });
+
+  // No source separates players from monsters, so the ceiling holds for both.
+  it('stops at 75% against a player too', () => {
+    const i = info({ ...BASE, monster: target('m', 300_000, true) });
+    (i.model as any).skillFormulaVersion = 'rebalance-2026-02';
+    expect(star('Wrath of').getWrathAtkBonus(i)).toBe(75);
+  });
+
+  // The toggles only offer Lv3, and the ÷3 is that level's own divisor; this pins just the
+  // ceiling, which every source gives per level.
+  it.each([[1, 25], [2, 50], [3, 75]])('at Lv%i the ceiling is %i%', (level, ceiling) => {
+    const c = star('Wrath of');
+    (c as any).bonuses.usedSkillMap.set('Wrath of', level);
+    const i = info({ ...BASE, monster: target('l') });
+    (i.model as any).skillFormulaVersion = 'rebalance-2026-02';
+    expect(c.getWrathAtkBonus(i)).toBe(ceiling);
+  });
+
+  it('leaves a bonus that never reaches the ceiling alone', () => {
+    // (99 + 30 + 30) / 3 = 53, and Estelar adds FOR 30 for 63.
+    const low = { level: 99, str: 30, dex: 30, luk: 30 };
+    expect(at('rebalance-2026-02', low, 'm')).toBe(53);
+    expect(at('rebalance-2026-02', low, 'l')).toBe(63);
+  });
+
+  it.each(['current', 'pre-rebalance', undefined])('does not reach the %s formulas', (version) => {
+    expect(at(version, {}, 'm')).toBe(WITHOUT_STR);
+    expect(at(version, {}, 'l')).toBe(WITH_STR);
+  });
+});

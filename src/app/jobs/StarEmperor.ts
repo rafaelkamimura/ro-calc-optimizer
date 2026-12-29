@@ -1,6 +1,7 @@
 import { DamageFormulaCalc, DamageFormulaCalcRow } from '../models/damage-summary.model';
 import { InfoForClass } from '../models/info-for-class.model';
 import { floor, formatCalcNumber } from '../utils';
+import { SkillFormulaVersion } from '../skills/skill-formula-version';
 import { StarGladiator } from './StarGladiator';
 import { ActiveSkillModel, AtkSkillFormulaInput, AtkSkillModel, PassiveSkillModel } from './_character-base.abstract';
 import { ClassName } from './_class-name';
@@ -337,6 +338,10 @@ export class StarEmperor extends StarGladiator {
    * None of this is measured: there is no `.rrf` of a Star Gladiator / Sky Emperor with
    * any Wrath active. A recording hitting Small, Medium and Large targets with the three
    * of them is what would settle it.
+   *
+   * The 21/12/2022 kRO rebalance caps the bonus at (skill level × 25)%. LATAM's client
+   * prints no ceiling, so only that version applies one. From base level 225 up the level
+   * alone already fills the 75% of Lv3, and SOR, DES and FOR stop feeding the Fúria.
    */
   private static readonly WRATH_BY_ALIGNMENT = [
     { skill: 'Wrath of Sun' as const, size: 's', minHp: 0, withStr: false, name: 'Fúria Solar', wiki: 'https://browiki.org/wiki/F%C3%BAria_Solar' },
@@ -360,8 +365,10 @@ export class StarEmperor extends StarGladiator {
       if (!isPlayerTarget && (monster?.size !== size || (monster?.data?.hp ?? 0) < minHp)) continue;
 
       const str = withStr ? totalStr : 0;
+      const uncapped = Math.floor((level + totalLuk + totalDex + str) / 3);
+      const cap = model.skillFormulaVersion === 'rebalance-2026-02' ? this.activeSkillLv(skill) * 25 : Infinity;
 
-      return { wrath, bonus: Math.floor((level + totalLuk + totalDex + str) / 3), level, totalLuk, totalDex, str };
+      return { wrath, bonus: Math.min(uncapped, cap), uncapped, level, totalLuk, totalDex, str };
     }
 
     return null;
@@ -369,6 +376,15 @@ export class StarEmperor extends StarGladiator {
 
   getWrathAtkBonus(info: InfoForClass): number {
     return this.resolveWrath(info)?.bonus ?? 0;
+  }
+
+  /**
+   * Kihop's ATK %, by level: 25/40/55/70/85 on LATAM's client and 20/40/60/80/100 after the
+   * 21/12/2022 kRO rebalance. The announcement prints only Lv5; the rest of the column is
+   * the kROM client's (https://www.divine-pride.net/database/skill/424).
+   */
+  private static kihopPercent(powerLv: number, version?: SkillFormulaVersion): number {
+    return version === 'rebalance-2026-02' ? powerLv * 20 : powerLv * 15 + 10;
   }
 
   override modifyFinalAtk(currentAtk: number, _params: InfoForClass) {
@@ -381,7 +397,7 @@ export class StarEmperor extends StarGladiator {
     // does not round that step). Without this floor the weaponless recording comes out at
     // 4,194 instead of 4,193 — see SkyEmperor.replay.spec.ts.
     let totalAtk = floor(currentAtk);
-    if (powerLv >= 1) totalAtk = totalAtk + floor(totalAtk * (powerLv * 15 + 10) * 0.01);
+    if (powerLv >= 1) totalAtk = totalAtk + floor(totalAtk * StarEmperor.kihopPercent(powerLv, _params.model.skillFormulaVersion) * 0.01);
     totalAtk = totalAtk * wratBonus;
 
     return totalAtk;
@@ -407,15 +423,16 @@ export class StarEmperor extends StarGladiator {
 
     let totalAtk = floor(currentAtk);
     if (powerLv >= 1) {
-      const percent = powerLv * 15 + 10;
+      const percent = StarEmperor.kihopPercent(powerLv, params.model.skillFormulaVersion);
       totalAtk = totalAtk + floor(totalAtk * percent * 0.01);
       rows.push({ label: `Kihop Nv ${powerLv} (+${percent}%)`, display: fmt(totalAtk) });
     }
 
     if (resolved) {
-      const { wrath, bonus, level, totalLuk, totalDex, str } = resolved;
+      const { wrath, bonus, uncapped, level, totalLuk, totalDex, str } = resolved;
       const terms = `nível ${level} + SOR ${totalLuk} + DES ${totalDex}${wrath.withStr ? ` + FOR ${str}` : ''}`;
-      rows.push({ label: `${wrath.name}: (${terms}) ÷ 3`, display: `+${fmt(bonus)}%` });
+      const ceiling = bonus < uncapped ? ` = ${fmt(uncapped)}%, limitado a ${fmt(bonus)}%` : '';
+      rows.push({ label: `${wrath.name}: (${terms}) ÷ 3${ceiling}`, display: `+${fmt(bonus)}%` });
       totalAtk = totalAtk * ((100 + bonus) / 100);
       rows.push({ label: `× ${wrath.name}`, display: fmt(totalAtk) });
     }

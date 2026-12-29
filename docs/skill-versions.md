@@ -52,6 +52,8 @@ Source reconciliation:
 | Grand Judgement | Korean final notice and historical code agree on **15250% / 16850%** at Nv10; use `250 + 1500*Lv` normally and `350 + 1650*Lv` against plant/insect. The article's normal `1250*Lv` is a typo. POW7 follows the full article; historical emulator POW10 is a conflicting trait coefficient and is not treated as confirmed. |
 | Second Flame | Korean final notice and historical code agree on **14700%** at Nv5: use `200 + 2900*Lv + 9*POW`, correcting the full article's base100. |
 | Astral Strike | **Superseded by the client on 29/10/2026.** The article's base300 was right after all: the client's table is 2.100% to 18.300% in steps of 1800 (`300 + 1800*Lv`) and 2.500% to 21.400% in steps of 2100 on Undead and Dragon (`400 + 2100*Lv`). `2140*Lv` matches only at Nv10, which is the level the Korean notice quoted. The initial packet now reads the same as the later bundle. Sustained damage still uses the full article's `650*Lv + 10*SPL`, repeated19 times, with the speculative race bonus excluded. |
+| Massive Flame Blaster | The higher column (23000% at Nv10) is for **Demon and Brute**, the heading the LATAM client prints ("ATQ (Demônio e Bruto)"). The February bundle's 24500% goes to the same two races. |
+| Exorcism of Malicious Soul | `250*Lv` inside Totem of Tutelary, `150*Lv` outside, per the LATAM client's two columns (750% / 1250% at Nv5). Same formula in the later bundle. The client also pays `250*Lv` on a target under Assombração; the calculator reads only the Totem. |
 | Hyunrok Cannon | Korean final notice confirms **7350%**, correcting the English post's7300%; the full article's `700 + 950*Lv` is consistent. |
 
 These are sourced previews, not recording-validated LATAM mechanics. Unresolved trait coefficients, shield-weight behavior outside the published example and low-level interpolation remain subject to validation; no complete official server formula dump was found. Character progression, resource spending/recovery, duration, movement and automatic state transitions remain outside this formula-version change.
@@ -84,6 +86,20 @@ All 18 article groups in Sigma's dropdown are represented (20 classes because tw
 | Sky Emperor | [3rd version](https://sigmathefallen.blogspot.com/2026/02/sky-emperor-3rd-version.html) |
 | Spirit Handler | [3rd version](https://sigmathefallen.blogspot.com/2026/02/spirit-handler-3rd-version.html) |
 | Hyper Novice | [3rd version](https://sigmathefallen.blogspot.com/2026/02/hyper-novice-3rd-version.html) |
+
+Source reconciliation. The articles are where the formulas come from, and they carry typos that the notice they document contradicts. The checks below used the [announcement](https://www.divine-pride.net/forum/index.php?/topic/3723-kro-jobs-improvement-project/page/14/#comment-12421), a [separate translation of the Korean maintenance notice](https://ronews.ginyuki.com/2022/12/20/post_5622.html) and the per-level tables of the regional clients on Divine Pride. The Korean notice itself answered 403 when this was reviewed on 2026-12-29.
+
+| Skill | Later-version decision |
+| --- | --- |
+| Kihop | `20*Lv` (+100% at Lv5). Both announcements print only Lv5, 85% to 100%; the lower levels are the kROM client's [20/40/60/80/100](https://www.divine-pride.net/database/skill/424). |
+| Solar, Lunar, Stellar Wrath | Bonus capped at `25*Lv` percent (75% at Lv3), in both announcements and in the kROM client ([437](https://www.divine-pride.net/database/skill/437)). LATAM's client prints no cap, so the other two versions have none. No source separates players from monsters; the cap applies to both. |
+| Overslash | Mastery term `25*Lv*mastery`. Both announcements say it goes from 100 to 250 **at Nv10**, and 100 is the client's current `10*Lv`. The article's 250 sits inside the per-level bracket and pays ten times that. |
+| Grand Judgement, Second Flame | Absent from both announcements, so they keep the tables of the previous version (15250% / 16850% and 14700%). The article repeats the `1250*Lv` and base100 typos already corrected there. |
+| Thundering Cannon | `500 + 950*Lv`: 13600% to 10000% at Nv10 in both announcements, and 1450/2400/.../10000 in the [iRO client](https://www.divine-pride.net/database/skill/5490). The article's `450*Lv` gives 5000%. |
+| Golden Dragon Cannon | Darkening Cannon counts per skill level (`15*Lv*mastery`), as in the [iRO client](https://www.divine-pride.net/database/skill/5491) and in the article's own previous version. |
+| Spark Blaster, Mighty Smash, Vigor | The notice changes ratios, timings, SP and, for Mighty Smash, hit count and POW weight, but not what the first two require or ignore, and does not mention Vigor. The iRO client, already on the December numbers, still prints "Ignores the target's physical defense" ([6002](https://www.divine-pride.net/database/skill/6002)), "Axe-only skill" ([6004](https://www.divine-pride.net/database/skill/6004)) and 250% / 100% ([5212](https://www.divine-pride.net/database/skill/5212)). |
+
+Not modelled for the Sky Emperor: All in the Sky's AP cost going from 35 to 70 (AP spending is descriptive in every version) and Star Cannon dropping up to two stars per round instead of four.
 
 Displayed hit splits and repeated full-ratio damage packets are distinct. Multipart attacks with unequal repetition (All Bloom, Astral Strike and Mission Bombard) apply defense to each part before repeating its packets. Hyper Novice's initial, sustained and explosion entries remain independently selectable.
 
