@@ -9,7 +9,7 @@ import { MainModel } from 'src/app/models/main.model';
 import { createMainModel, toRawOptionTxtList } from 'src/app/utils';
 import { ClassInfo } from '../data/class-registry';
 import { Dataset } from '../data/dataset';
-import { applyJobBonus, applySkillMaps, clampLevels, resolveAtkSkill } from './derive';
+import { applyJobBonus, applySkillMaps, clampLevels, leaveSavedClass, resolveAtkSkill } from './derive';
 import { applyPreset } from './preset';
 import { parseShare } from './share';
 import { CustomItemDefinition, validateCustomItems } from 'src/app/core/custom-items';
@@ -97,7 +97,10 @@ export interface ResolvedBuild {
 
 /** Apply the sparse overrides onto a model produced by `applyPreset`. */
 function applyOverrides(model: any, input: BuildInput, warnings: string[], dataset: Dataset, items: Record<number, ItemModel>): void {
-  if (input.class !== undefined) model.class = input.class;
+  if (input.class !== undefined && input.class !== model.class) {
+    leaveSavedClass(model, dataset.classes.has(model.class) ? dataset.classes.newInstance(model.class) : null);
+    model.class = input.class;
+  }
   if (input.level !== undefined) model.level = input.level;
   if (input.jobLevel !== undefined) model.jobLevel = input.jobLevel;
   if (input.propertyAtk !== undefined) model.propertyAtk = input.propertyAtk;

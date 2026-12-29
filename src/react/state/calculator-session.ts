@@ -4739,7 +4739,8 @@ await ((_event?: unknown) => {
    * Load `model.class`, either on a blank sheet or over the build that is on screen.
    *
    * Keeping it reuses the preset restore path wholesale: the skill maps are keyed by
-   * name, so a skill both classes share keeps its level and the rest falls away;
+   * name, so a skill both classes share keeps its level and the rest falls away
+   * (applyClassSwitch empties the positional arrays, which would cross them over);
    * `setClassLvl` clamps a level the new class cannot reach; `setDefaultRotation` drops
    * the attacks it cannot cast. All this build has to do first is take off the gear the
    * dialog named and, on a class with no trait table, the trait points that would

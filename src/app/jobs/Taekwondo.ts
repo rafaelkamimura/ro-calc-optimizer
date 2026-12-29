@@ -1,8 +1,10 @@
 import { ClassName } from './_class-name';
 import { ActiveSkillModel, AtkSkillFormulaInput, AtkSkillModel, CharacterBase, PassiveSkillModel } from './_character-base.abstract';
 import { ElementType } from '../constants/element-type.const';
+import { DamageFormulaCalc, DamageFormulaCalcRow } from '../models/damage-summary.model';
 import { InfoForClass } from '../models/info-for-class.model';
-import { atkSkillLevelList } from '../utils';
+import { SkillFormulaVersion } from '../skills/skill-formula-version';
+import { atkSkillLevelList, floor, formatCalcNumber } from '../utils';
 
 /** The five kicks, in picker order; the Espiritualista line drops exactly this set. */
 export const TAEKWON_KICK_NAMES = ['Tornado Kick', 'Heel Drop', 'Roundhouse', 'Counter Kick', 'Flying Kick'] as const;
@@ -41,6 +43,30 @@ const kick = (
     formula: ({ skillLevel }: AtkSkillFormulaInput): number => base + step * skillLevel,
     ...extra,
   };
+};
+
+/**
+ * Kihop (424, TK_POWER), a Taekwon passive that every class of the branch keeps: the client
+ * prints "Não pode ser usada por Espiritualistas" on the kicks and not on this one, and the
+ * one basic attack recorded on an Asceta das Almas is out of reach without it
+ * (SoulAscetic.kihop-replay.spec.ts).
+ *
+ * It is a constant because its place in the list depends on the class — see
+ * Taekwondo.passiveSkills.
+ */
+export const KIHOP: PassiveSkillModel = {
+  label: 'Power',
+  name: 'Power',
+  inputType: 'dropdown',
+  // Already in the order sortSkill leaves the others in: appended, it skips that pass.
+  dropdown: [
+    { label: '-', value: 0, isUse: false },
+    { label: 'Nv 5', value: 5, isUse: true },
+    { label: 'Nv 4', value: 4, isUse: true },
+    { label: 'Nv 3', value: 3, isUse: true },
+    { label: 'Nv 2', value: 2, isUse: true },
+    { label: 'Nv 1', value: 1, isUse: true },
+  ],
 };
 
 const jobBonusTable: Record<number, [number, number, number, number, number, number]> = {
@@ -219,7 +245,7 @@ export class Taekwondo extends CharacterBase {
    *
    * It enters as mastery ATK because that is where the value lands in the real chain:
    * added after P.ATK and before Kihop (which multiplies the whole ATK, in
-   * StarGladiator.modifyFinalAtk). Measured across two recordings of the same Sky Emperor —
+   * modifyFinalAtk below). Measured across two recordings of the same Sky Emperor —
    * see SkyEmperor.replay.spec.ts:
    *   weaponless  ⌊(2167 + 100) × 1.85⌋ = 4193 ✓ (the ATK the packets demand)
    *   with weapon the +100 disappears, and the 4480..4555 range covers the 52 observed
@@ -229,5 +255,81 @@ export class Taekwondo extends CharacterBase {
     if (info.weapon?.data?.typeName) return 0; // bare-handed only
 
     return this.learnLv('Run') * 10;
+  }
+
+  /**
+   * Kihop's ATK %, by level: 25/40/55/70/85 on LATAM's client and 20/40/60/80/100 after the
+   * 21/12/2022 kRO rebalance. The announcement prints only Lv5; the rest of the column is
+   * the kROM client's (https://www.divine-pride.net/database/skill/424).
+   */
+  private static kihopPercent(powerLv: number, version?: SkillFormulaVersion): number {
+    return version === 'rebalance-2026-02' ? powerLv * 20 : powerLv * 15 + 10;
+  }
+
+  /** The ATK as the learned Kihop leaves it, with the percentage it paid; null without it. */
+  private kihop(currentAtk: number, params: InfoForClass): { level: number; percent: number; atk: number } | null {
+    // LEARNED level: Kihop is passive.
+    const level = this.learnLv('Power');
+    if (level < 1) return null;
+
+    // ATK is an integer in game before the percentage stages: Kihop multiplies the
+    // already-floored ATK, not the fraction P.ATK leaves behind (calcTotalAtk deliberately
+    // does not round that step). Measured on the Mestre Celestial, where the weaponless
+    // recording comes out at 4,194 instead of 4,193 with no floor ahead of Kihop — see
+    // SkyEmperor.replay.spec.ts.
+    const atk = floor(currentAtk);
+    const percent = Taekwondo.kihopPercent(level, params.model.skillFormulaVersion);
+
+    return { level, percent, atk: atk + floor(atk * percent * 0.01) };
+  }
+
+  /**
+   * Kihop multiplies the whole physical ATK, and nothing magical. Measured on both ends of
+   * the branch: SkyEmperor.replay.spec.ts and SoulAscetic.kihop-replay.spec.ts.
+   */
+  override modifyFinalAtk(currentAtk: number, params: InfoForClass) {
+    return this.kihop(currentAtk, params)?.atk ?? currentAtk;
+  }
+
+  /** The ATK that enters the class adjustment and, when it is learned, what Kihop makes of it. */
+  protected kihopCalcRows(currentAtk: number, params: InfoForClass): DamageFormulaCalcRow[] {
+    const rows: DamageFormulaCalcRow[] = [{ label: 'ATQ arredondado p/ baixo', display: formatCalcNumber(floor(currentAtk)) }];
+    const kihop = this.kihop(currentAtk, params);
+    if (kihop) rows.push({ label: `Kihop Nv ${kihop.level} (+${kihop.percent}%)`, display: formatCalcNumber(kihop.atk) });
+
+    return rows;
+  }
+
+  /** Spells out what Kihop just did to the ATK; the Mestre Taekwon line adds its Fúria. */
+  override getFinalAtkCalc(currentAtk: number, params: InfoForClass): DamageFormulaCalc | undefined {
+    const kihop = this.kihop(currentAtk, params);
+    if (!kihop) return undefined;
+
+    return {
+      rows: [
+        ...this.kihopCalcRows(currentAtk, params),
+        { label: 'ATQ (ajuste de classe)', display: formatCalcNumber(kihop.atk), emphasis: true },
+      ],
+    };
+  }
+
+  /** The Mestre Taekwon line lists Kihop itself, ahead of its own passives, and always has. */
+  private get listsKihop(): boolean {
+    return this._passiveSkillList.some(({ name }) => name === KIHOP.name);
+  }
+
+  /**
+   * Everywhere else Kihop is appended last. Passive levels are saved by position, so listing it
+   * with the other Taekwon passives would shift Kaahi and every passive the Ceifador and the
+   * Asceta add after it, in every build saved before Kihop was offered to them.
+   */
+  override get passiveSkills() {
+    return this.listsKihop ? super.passiveSkills : [...super.passiveSkills, KIHOP];
+  }
+
+  // A save taken before Kihop was appended is one short, and every index in it still
+  // addresses the control it always did.
+  override matchesSavedSkillCount(kind: 'active' | 'passive', count: number | undefined): boolean {
+    return super.matchesSavedSkillCount(kind, count) || (kind === 'passive' && !this.listsKihop && count === this.passiveSkills.length - 1);
   }
 }

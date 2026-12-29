@@ -12,8 +12,9 @@ import { StarEmperor } from './StarEmperor';
  *   [Lv 1] Sun l Small l min HP —        [Lv 2] Moon l Medium l min HP 6,000
  *   [Lv 3] Star l Large l min HP 20,000
  *
- * That is why the three never overlap: at most one applies to any given target. STR
- * enters only the Star one — Sun and Moon read "based on your LUK, DEX and base level",
+ * That is why the three never overlap on a monster: at most one applies to any given one.
+ * A player can be given any of the alignments, so there the strongest one switched on is
+ * used. STR enters only the Star one — Sun and Moon read "based on your LUK, DEX and base level",
  * Star reads "based on STR, LUK, DEX and base level".
  *
  * Everything here is a reading of the client description, not a measurement: the only
@@ -130,6 +131,18 @@ describe('Wrath skills — player target', () => {
   it('accepts any alignment, including the Star one', () => {
     expect(star('Wrath of').getWrathAtkBonus(info({ ...BASE, monster: player }))).toBe(WITH_STR);
     expect(star('Wrath of Sun').getWrathAtkBonus(info({ ...BASE, monster: player }))).toBe(WITHOUT_STR);
+  });
+
+  // The Mestre picks the alignment by the level of Oposição, so no gate chooses between the
+  // Fúrias here. The first of the list used to win, which with all three on was Solar.
+  it.each([
+    [['Wrath of Sun', 'Wrath of Moon', 'Wrath of'], WITH_STR],
+    [['Wrath of', 'Wrath of Moon', 'Wrath of Sun'], WITH_STR],
+    [['Wrath of Sun', 'Wrath of'], WITH_STR],
+    [['Wrath of Moon', 'Wrath of'], WITH_STR],
+    [['Wrath of Sun', 'Wrath of Moon'], WITHOUT_STR],
+  ])('uses the strongest of %j', (active, expected) => {
+    expect(star(...active).getWrathAtkBonus(info({ ...BASE, monster: player }))).toBe(expected);
   });
 });
 

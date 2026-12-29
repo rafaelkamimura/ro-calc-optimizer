@@ -11,6 +11,7 @@ import { CharacterBase } from 'src/app/jobs/_character-base.abstract';
 import { MainModel } from 'src/app/models/main.model';
 import { normalizeClassLimits } from 'src/app/core/class-limits';
 import { defaultAtkSkill } from 'src/app/core/rotation';
+import { toUpsertPresetModel } from 'src/app/utils/to-upsert-preset-model';
 
 /** Pull level/jobLevel into the class's legal range, with the app's fallbacks. */
 export function clampLevels(model: MainModel, char: CharacterBase): void {
@@ -66,6 +67,29 @@ export function applySkillMaps(model: MainModel, char: CharacterBase): void {
   m.skillBuffs = resolve(JobBuffs, buffMap, m.skillBuffs, passiveSameLength);
   m.activeSkills = resolve(activeSkills, activeMap, m.activeSkills, char.matchesSavedSkillCount('active', m.activeSkills?.length));
   m.passiveSkills = resolve(passiveSkills, passiveMap, m.passiveSkills, passiveSameLength);
+}
+
+/**
+ * Take the build off its class: every skill level goes into the name-keyed maps, read with
+ * the class the build was saved on, and the positional arrays are emptied.
+ *
+ * Without it the next `applySkillMaps` would read the old class's arrays by the new class's
+ * positions whenever the count fits, and pay a Taekwon's Kihop as an Espiritualista's Kaahi.
+ * The website does the same subtraction in `applyClassSwitch`; naming the levels first is
+ * for the presets that only carry arrays. A level the maps already hold always wins.
+ */
+export function leaveSavedClass(model: MainModel, from: CharacterBase | null): void {
+  const m = model as any;
+  if (from) {
+    const { skillBuffMap, activeSkillMap, passiveSkillMap } = m;
+    applySkillMaps(model, from);
+    const named = toUpsertPresetModel(model, from);
+    m.skillBuffMap = { ...named.skillBuffMap, ...skillBuffMap };
+    m.activeSkillMap = { ...named.activeSkillMap, ...activeSkillMap };
+    m.passiveSkillMap = { ...named.passiveSkillMap, ...passiveSkillMap };
+  }
+  m.activeSkills = [];
+  m.passiveSkills = [];
 }
 
 /**

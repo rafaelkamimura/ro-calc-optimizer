@@ -694,11 +694,10 @@ export abstract class CharacterBase {
    * Derivation of what {@link modifyFinalAtk} just did, for the damage graph's
    * "ATQ (ajuste de classe)" step.
    *
-   * Undefined means "nothing worth spelling out": the default is a no-op, and a class
-   * whose override is a single multiplier is already legible from the step's own
-   * before/after pair. Override it where the adjustment is a chain the reader cannot
-   * reconstruct from two numbers — the Taekwon line multiplies by Kihop and then by one
-   * of three Fúrias, each with a formula of its own (see StarGladiator).
+   * Undefined means "nothing worth spelling out", which is what the default no-op is.
+   * Override it where the step's own before/after pair does not say what happened — the
+   * Taekwon branch multiplies by Kihop (see Taekwondo), and the Mestre Taekwon line then
+   * by one of three Fúrias, each with a formula of its own (see StarGladiator).
    *
    * The rows run from the incoming ATQ to the result and end on the emphasised total,
    * so the step's own dialog can show them verbatim; the "Adicional" chip reframes the

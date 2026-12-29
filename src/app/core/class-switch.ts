@@ -151,7 +151,8 @@ const clearSlot = (model: MainModel, slot: EquipmentSlotDescriptor): void => {
 
 /**
  * The build as the new class would carry it: a copy of `model` with the named slots
- * emptied, and the trait points dropped when the class has none.
+ * emptied, the skill levels left to their name-keyed maps, and the trait points dropped
+ * when the class has none.
  *
  * Traits are the quiet one. `damage-calculator` adds `model.pow` and friends into the
  * totals whatever the class is, and only the *input* is hidden on a class without a trait
@@ -176,6 +177,13 @@ export function applyClassSwitch(model: MainModel, losses: ClassSwitchLoss[], ne
   if (!nextClass.isAllowTraitStat()) {
     for (const key of TRAIT_KEYS) next[key] = 0;
   }
+
+  // Skill levels cross over by name, in the two maps. The arrays hold the same levels by
+  // position in the *old* class's list, and a load falls back to them for a name the maps do
+  // not have whenever the count fits — which would hand the Taekwon's Kihop level to the
+  // Espiritualista's Kaahi, the passive sitting at the same index.
+  next.activeSkills = [];
+  next.passiveSkills = [];
 
   return next;
 }
