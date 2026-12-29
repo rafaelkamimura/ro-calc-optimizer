@@ -698,7 +698,7 @@ export abstract class CharacterBase {
    * whose override is a single multiplier is already legible from the step's own
    * before/after pair. Override it where the adjustment is a chain the reader cannot
    * reconstruct from two numbers — the Taekwon line multiplies by Kihop and then by one
-   * of three Fúrias, each with a formula of its own (see StarEmperor).
+   * of three Fúrias, each with a formula of its own (see StarGladiator).
    *
    * The rows run from the incoming ATQ to the result and end on the emphasised total,
    * so the step's own dialog can show them verbatim; the "Adicional" chip reframes the

@@ -1,9 +1,13 @@
+import { DamageFormulaCalc, DamageFormulaCalcRow } from '../models/damage-summary.model';
+import { InfoForClass } from '../models/info-for-class.model';
+import { SkillFormulaVersion } from '../skills/skill-formula-version';
+import { floor, formatCalcNumber } from '../utils';
 import { Taekwondo } from './Taekwondo';
 import { ActiveSkillModel, AtkSkillModel, PassiveSkillModel } from './_character-base.abstract';
 import { ClassName } from './_class-name';
 
 /**
- * Calor Solar / Lunar / Estelar — the Mestre Taekwon's only damage.
+ * Calor Solar / Lunar / Estelar — the Mestre Taekwon's own attacks, next to the inherited kicks.
  *
  * A standing heat wave that hits whatever walks into it. The client's own table prints
  * duration and nothing else, so the ratio comes from bROWiki, which states it in words
@@ -137,8 +141,8 @@ export class StarGladiator extends Taekwondo {
     //
     // The three Wrath skills: each one only applies to the target size that Oposição
     // (434) marks with that alignment — Sun/Small, Moon/Medium, Star/Large — so leaving
-    // all three switched on is harmless, as at most one applies to any given target.
-    // The gate lives in StarEmperor.getWrathAtkBonus, which is what knows the target.
+    // all three switched on is harmless, as at most one applies to any given monster.
+    // The gate lives in resolveWrath, which is what knows the target.
     {
       label: 'Wrath of Sun',
       name: 'Wrath of Sun',
@@ -210,5 +214,143 @@ export class StarGladiator extends Taekwondo {
       passiveSkillList: this.passiveSkillListHi,
       classNames: this.classNamesHi,
     });
+  }
+
+  /**
+   * The three Wrath skills (Fúria Solar 435, Fúria Lunar 436, Fúria Estelar 437) — an
+   * ATK multiplier applied in modifyFinalAtk.
+   *
+   * **They are not three flavours of one bonus: each reaches only one target size.**
+   * That is decided by Oposição Solar, Lunar e Estelar (434), which permanently marks
+   * the target with a sun/moon/star alignment *according to its Size*:
+   *
+   *   [Lv 1] Sun  l Small  l min HP —
+   *   [Lv 2] Moon l Medium l min HP 6,000
+   *   [Lv 3] Star l Large  l min HP 20,000
+   *
+   * So a Medium-sized boss is a Moon target and Fúria Lunar is what applies to it, not
+   * Fúria Estelar. Against players there is no gate at all — the description says other
+   * characters can be aligned "with no size or HP restriction".
+   *
+   * STR enters only the Star one. The descriptions are explicit and differ: Sun and Moon
+   * read "based on your LUK, DEX and base level"; Star reads "based on STR, LUK, DEX and
+   * base level".
+   *
+   * The divisor 3 is the Lv3 one, the only level the toggles offer (yes/no). External
+   * sources give (12 − 3×level) across the three levels — 9, 6, 3.
+   *
+   * None of this is measured on its own. The only recordings with a Wrath up are the two
+   * party Firmamentos on Betelgeuse (Estelar, in
+   * SkyEmperor.betelgeuse-firmamento-replay.spec.ts), where it cannot be told apart from
+   * the other buffs; Solar and Lunar have none. A recording hitting Small, Medium and
+   * Large targets with the three of them is what would settle it.
+   *
+   * The 21/12/2022 kRO rebalance caps the bonus at (skill level × 25)%. LATAM's client
+   * prints no ceiling, so only that version applies one. From base level 225 up the level
+   * alone already fills the 75% of Lv3, and SOR, DES and FOR stop feeding the Fúria.
+   */
+  private static readonly WRATH_BY_ALIGNMENT = [
+    { skill: 'Wrath of Sun' as const, size: 's', minHp: 0, withStr: false, name: 'Fúria Solar', wiki: 'https://browiki.org/wiki/F%C3%BAria_Solar' },
+    { skill: 'Wrath of Moon' as const, size: 'm', minHp: 6000, withStr: false, name: 'Fúria Lunar', wiki: 'https://browiki.org/wiki/F%C3%BAria_Lunar' },
+    { skill: 'Wrath of' as const, size: 'l', minHp: 20000, withStr: true, name: 'Fúria Estelar', wiki: 'https://browiki.org/wiki/F%C3%BAria_Estelar' },
+  ];
+
+  /** The one Wrath that reaches this target, with the bonus it pays. At most one can:
+   *  the alignment follows the target's Size, so ticking all three still leaves a single
+   *  match. Null when none applies. */
+  private resolveWrath(info: InfoForClass) {
+    const { model, status, monster } = info;
+    const { level } = model;
+    const { totalLuk, totalDex, totalStr } = status;
+    // Any alignment is allowed on a player, so no size/HP gate.
+    const isPlayerTarget = !!monster?.isPlayerTarget;
+
+    for (const wrath of StarGladiator.WRATH_BY_ALIGNMENT) {
+      const { skill, size, minHp, withStr } = wrath;
+      if (!this.isSkillActive(skill)) continue;
+      if (!isPlayerTarget && (monster?.size !== size || (monster?.data?.hp ?? 0) < minHp)) continue;
+
+      const str = withStr ? totalStr : 0;
+      const uncapped = Math.floor((level + totalLuk + totalDex + str) / 3);
+      const cap = model.skillFormulaVersion === 'rebalance-2026-02' ? this.activeSkillLv(skill) * 25 : Infinity;
+
+      return { wrath, bonus: Math.min(uncapped, cap), uncapped, level, totalLuk, totalDex, str };
+    }
+
+    return null;
+  }
+
+  getWrathAtkBonus(info: InfoForClass): number {
+    return this.resolveWrath(info)?.bonus ?? 0;
+  }
+
+  /**
+   * Kihop's ATK %, by level: 25/40/55/70/85 on LATAM's client and 20/40/60/80/100 after the
+   * 21/12/2022 kRO rebalance. The announcement prints only Lv5; the rest of the column is
+   * the kROM client's (https://www.divine-pride.net/database/skill/424).
+   */
+  private static kihopPercent(powerLv: number, version?: SkillFormulaVersion): number {
+    return version === 'rebalance-2026-02' ? powerLv * 20 : powerLv * 15 + 10;
+  }
+
+  override modifyFinalAtk(currentAtk: number, _params: InfoForClass) {
+    // LEARNED level: Kihop is passive (see passiveSkillListHi).
+    const powerLv = this.learnLv('Power');
+    const wratBonus = (100 + this.getWrathAtkBonus(_params)) / 100;
+
+    // ATK is an integer in game before the percentage stages: Kihop multiplies the
+    // already-floored ATK, not the fraction P.ATK leaves behind (calcTotalAtk deliberately
+    // does not round that step). Without this floor the weaponless recording comes out at
+    // 4,194 instead of 4,193 — see SkyEmperor.replay.spec.ts.
+    let totalAtk = floor(currentAtk);
+    if (powerLv >= 1) totalAtk = totalAtk + floor(totalAtk * StarGladiator.kihopPercent(powerLv, _params.model.skillFormulaVersion) * 0.01);
+    totalAtk = totalAtk * wratBonus;
+
+    return totalAtk;
+  }
+
+  /**
+   * Spells out the two multipliers modifyFinalAtk just applied, in its own order.
+   *
+   * The step is worth explaining here and nowhere else in the graph: it is the only place
+   * a Fúria pays, and which of the three pays is decided by the *target's* Size rather
+   * than by anything on the character sheet — so a reader comparing two builds can watch
+   * the number swing on a stat that appears nowhere else in the chain (Fúria Solar and
+   * Lunar read SOR and DES but not FOR; only Estelar adds FOR). The link points at the
+   * page for whichever one actually applied.
+   */
+  override getFinalAtkCalc(currentAtk: number, params: InfoForClass): DamageFormulaCalc | undefined {
+    const powerLv = this.learnLv('Power');
+    const resolved = this.resolveWrath(params);
+    if (powerLv < 1 && !resolved) return undefined;
+
+    const fmt = formatCalcNumber;
+    const rows: DamageFormulaCalcRow[] = [{ label: 'ATQ arredondado p/ baixo', display: fmt(floor(currentAtk)) }];
+
+    let totalAtk = floor(currentAtk);
+    if (powerLv >= 1) {
+      const percent = StarGladiator.kihopPercent(powerLv, params.model.skillFormulaVersion);
+      totalAtk = totalAtk + floor(totalAtk * percent * 0.01);
+      rows.push({ label: `Kihop Nv ${powerLv} (+${percent}%)`, display: fmt(totalAtk) });
+    }
+
+    if (resolved) {
+      const { wrath, bonus, uncapped, level, totalLuk, totalDex, str } = resolved;
+      const terms = `nível ${level} + SOR ${totalLuk} + DES ${totalDex}${wrath.withStr ? ` + FOR ${str}` : ''}`;
+      const ceiling = bonus < uncapped ? ` = ${fmt(uncapped)}%, limitado a ${fmt(bonus)}%` : '';
+      rows.push({ label: `${wrath.name}: (${terms}) ÷ 3${ceiling}`, display: `+${fmt(bonus)}%` });
+      totalAtk = totalAtk * ((100 + bonus) / 100);
+      rows.push({ label: `× ${wrath.name}`, display: fmt(totalAtk) });
+    }
+
+    rows.push({ label: 'ATQ (ajuste de classe)', display: fmt(floor(totalAtk)), emphasis: true });
+
+    return {
+      rows,
+      note: resolved
+        ? `Só uma das três Fúrias vale contra o mesmo alvo: a Oposição alinha o alvo pelo Tamanho dele, e é esse alinhamento que escolhe qual delas entra. Neste alvo é a ${resolved.wrath.name}.`
+        : undefined,
+      link: resolved ? { label: `${resolved.wrath.name} no bROWiki`, url: resolved.wrath.wiki } : undefined,
+    };
   }
 }

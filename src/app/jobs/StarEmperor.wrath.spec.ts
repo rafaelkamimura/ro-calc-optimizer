@@ -16,9 +16,10 @@ import { StarEmperor } from './StarEmperor';
  * enters only the Star one — Sun and Moon read "based on your LUK, DEX and base level",
  * Star reads "based on STR, LUK, DEX and base level".
  *
- * Everything here is a reading of the client description, not a measurement: there is no
- * recording with any Wrath active. If a Star Gladiator `.rrf` ever shows up, this is the
- * file it attaches to.
+ * Everything here is a reading of the client description, not a measurement: the only
+ * recordings with a Wrath up are the two party Firmamentos on Betelgeuse, where Estelar
+ * cannot be told apart from the other buffs. If a cleaner `.rrf` ever shows up, this is
+ * the file it attaches to.
  */
 
 const target = (size: string, hp = 1_000_000, isPlayerTarget = false) => ({ size, data: { hp }, isPlayerTarget });

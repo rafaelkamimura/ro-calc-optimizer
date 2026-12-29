@@ -1,0 +1,12 @@
+{
+  "type": "patch",
+  "logs": [
+    "Mestre Taekwon: Kihop e Fúria Solar, Lunar e Estelar agora aumentam o dano das habilidades e do ataque básico. As quatro já podiam ser marcadas nessa classe, mas não mudavam o resultado."
+  ],
+  "logs_es": [
+    "Maestro de Taekwon: Kihop e Ira Solar, Lunar y Estelar ahora aumentan el daño de las habilidades y del ataque básico. Las cuatro ya se podían marcar en esa clase, pero no cambiaban el resultado."
+  ],
+  "logs_en": [
+    "Taekwon Master: Kihop and Solar, Lunar and Stellar Wrath now raise the damage of skills and of the basic attack. All four could already be ticked on that class, but they did not change the result."
+  ]
+}
