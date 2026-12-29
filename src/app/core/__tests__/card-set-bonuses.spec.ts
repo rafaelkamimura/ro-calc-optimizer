@@ -298,6 +298,42 @@ describe('the sets that could never fire, because the partner was named in Engli
   });
 });
 
+describe('a set line that names both monster classes', () => {
+  // 27383 Carta Miragem de Amdarais: "HP máx. +10%. SP máx. +5%. / Conjunto [Carta Amdarais]:
+  // Dano mágico +5%. Dano físico contra monstros Normais e Chefes +5%. / Conjunto [Carta
+  // Amdarais Sombrio]: +10% and +10%". `p_class_all` IS Normais e Chefes, and the engine sums
+  // it with the monster's own class key: the record held the line under all three and paid
+  // +20% on every target.
+  const doll: Worn = { armor: ARMADURA, boot: CALCADO };
+
+  it.each([
+    { partner: 4601, name: 'Carta Amdarais', percent: 5 },
+    { partner: 4602, name: 'Carta Amdarais Sombrio', percent: 10 },
+  ])('27383 Carta Miragem de Amdarais pays +$percent% once with $name', ({ partner, percent }) => {
+    const partnerOnly: Worn = { ...doll, armorCard: partner };
+
+    expect(granted({ ...partnerOnly, bootCard: 27383 }, partnerOnly)).toEqual({
+      hpPercent: 10,
+      spPercent: 5,
+      p_class_all: percent,
+      matkPercent: percent,
+    });
+  });
+
+  it('no record holds the same entry under p_class_all and under one of the classes', () => {
+    const twice = Object.entries(ITEM_DB).flatMap(([id, item]) => {
+      const held = new Map(itemBonusScriptEntries(item.script));
+      return ['p', 'm'].flatMap((kind) =>
+        ['normal', 'boss']
+          .filter((type) => (held.get(`${kind}_class_${type}`) ?? []).some((entry) => held.get(`${kind}_class_all`)?.includes(entry)))
+          .map((type) => `${id} ${kind}_class_${type}`),
+      );
+    });
+
+    expect(twice).toEqual([]);
+  });
+});
+
 describe('the sets that stay out', () => {
   it('300128 Carta Wolf, whose partner the client does not ship', () => {
     // Its Conjunto is [Carta Po] + [Carta Isaac]; Isaac Wigner (27396) exists only as an

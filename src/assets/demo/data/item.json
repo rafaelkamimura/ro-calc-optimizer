@@ -59747,14 +59747,6 @@
       "matkPercent": [
         "EQUIP_ID[4601]5",
         "EQUIP_ID[4602]10"
-      ],
-      "p_class_normal": [
-        "EQUIP_ID[4601]5",
-        "EQUIP_ID[4602]10"
-      ],
-      "p_class_boss": [
-        "EQUIP_ID[4601]5",
-        "EQUIP_ID[4602]10"
       ]
     }
   },

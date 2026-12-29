@@ -50,6 +50,11 @@ import { CARDS_WITH_A_SET, classOf, lineUpsFor, scenarioKey, setClausesOf } from
  * never held — 4191, 4321, 4332, 4343, 4348 and 4382, from tracker tsasuuTzUtOWBW78UJo4
  * (see card-skill-damage.spec.ts). The baseline was regenerated to add those keys: 182
  * lines added and nothing removed, every clause keeping the partners it had.
+ *
+ * 27383 (Miragem de Amdarais) is the one card that LOST keys. "Contra monstros Normais e
+ * Chefes" was held under `p_class_all` and again under `p_class_normal` + `p_class_boss`,
+ * which the engine sums, so the set paid twice (see card-set-bonuses.spec.ts). The baseline
+ * was regenerated without the two extra keys, on that card only.
  */
 
 const BASELINE = 'src/app/core/__tests__/card-set-baseline.json';

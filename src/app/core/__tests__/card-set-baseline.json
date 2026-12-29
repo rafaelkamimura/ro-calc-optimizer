@@ -4013,17 +4013,13 @@
     "hpPercent": 10,
     "spPercent": 5,
     "matkPercent": 5,
-    "p_class_all": 5,
-    "p_class_normal": 5,
-    "p_class_boss": 5
+    "p_class_all": 5
    },
    "with:4602": {
     "hpPercent": 10,
     "spPercent": 5,
     "matkPercent": 10,
-    "p_class_all": 10,
-    "p_class_normal": 10,
-    "p_class_boss": 10
+    "p_class_all": 10
    }
   },
   "clauses": [
@@ -4056,42 +4052,6 @@
    },
    {
     "key": "matkPercent",
-    "groups": [
-     [
-      4602
-     ]
-    ],
-    "tail": "10"
-   },
-   {
-    "key": "p_class_normal",
-    "groups": [
-     [
-      4601
-     ]
-    ],
-    "tail": "5"
-   },
-   {
-    "key": "p_class_normal",
-    "groups": [
-     [
-      4602
-     ]
-    ],
-    "tail": "10"
-   },
-   {
-    "key": "p_class_boss",
-    "groups": [
-     [
-      4601
-     ]
-    ],
-    "tail": "5"
-   },
-   {
-    "key": "p_class_boss",
     "groups": [
      [
       4602

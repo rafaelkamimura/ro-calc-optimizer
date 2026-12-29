@@ -1,0 +1,12 @@
+{
+  "type": "patch",
+  "logs": [
+    "Carta Miragem de Amdarais deixa de contar em dobro o Dano físico contra monstros Normais e Chefes dos conjuntos com Carta Amdarais (+5%) e Carta Amdarais Sombrio (+10%). O bônus aparecia como +10% e +20%."
+  ],
+  "logs_es": [
+    "Carta Espejismo de Amdarais deja de contar dos veces el Daño físico contra monstruos Normales y Jefes de los conjuntos con Carta Amdarais (+5%) y Carta Amdarais Sombrío (+10%). La bonificación aparecía como +10% y +20%."
+  ],
+  "logs_en": [
+    "Phantom of Amdarais Card no longer counts twice the physical damage against Normal and Boss monsters from its sets with Amdarais Card (+5%) and Amdarais H Card (+10%). The bonus was showing as +10% and +20%."
+  ]
+}
