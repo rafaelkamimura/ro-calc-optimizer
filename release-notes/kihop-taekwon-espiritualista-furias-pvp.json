@@ -1,0 +1,18 @@
+{
+  "type": "patch",
+  "logs": [
+    "Kihop agora aparece entre as passivas do Taekwon, do Espiritualista, do Ceifador de Almas e do Asceta das Almas e aumenta o dano físico: no Taekwon, o dos chutes e do ataque básico; nas outras três classes, o do ataque básico e das autoconjurações físicas dos equipamentos.",
+    "Contra jogadores, com mais de uma Fúria marcada, o cálculo agora usa a mais forte entre elas. Antes usava a primeira da lista, Solar ou Lunar, mesmo com a Estelar marcada.",
+    "Trocar de classe mantendo a build, no simulador ou pelo servidor MCP, não leva mais o nível de uma habilidade para outra que não tem relação com ela."
+  ],
+  "logs_es": [
+    "Kihop ahora aparece entre las pasivas del Taekwon, del Vinculador de Almas, del Segador de Almas y del Asceta de Almas y aumenta el daño físico: en el Taekwon, el de las patadas y el del ataque básico; en las otras tres clases, el del ataque básico y el de los autolanzamientos físicos de los equipos.",
+    "Contra jugadores, con más de una Ira marcada, el cálculo ahora usa la más fuerte de ellas. Antes usaba la primera de la lista, Solar o Lunar, incluso con la Estelar marcada.",
+    "Cambiar de clase manteniendo la build, en el simulador o por el servidor MCP, ya no pasa el nivel de una habilidad a otra que no tiene relación con ella."
+  ],
+  "logs_en": [
+    "Kihop is now listed among the passives of the Taekwon, Soul Linker, Soul Reaper and Soul Ascetic and raises physical damage: on the Taekwon, that of the kicks and the basic attack; on the other three classes, that of the basic attack and of the physical autocasts from gear.",
+    "Against players, with more than one Wrath ticked, the calculation now uses the strongest of them. It used the first on the list, Solar or Lunar, even with Stellar ticked.",
+    "Switching class while keeping the build, in the simulator or through the MCP server, no longer moves the level of one skill onto an unrelated one."
+  ]
+}

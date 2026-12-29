@@ -7,11 +7,11 @@ import { StarEmperor } from './StarEmperor';
  * The derivation behind the damage graph's "ATQ (ajuste de classe)" step.
  *
  * That step is `modifyFinalAtk` — for this line, Kihop and then one of the three Fúrias
- * — and two numbers either side of it explain none of it. Which Fúria pays is decided by
- * the *target's* Size, so the reader watches the figure swing on a stat that appears
- * nowhere else in the chain (Solar and Lunar read SOR and DES, never FOR; only Estelar
- * adds FOR). The rows say which one applied and out of what, and the link points at that
- * skill's bROWiki page.
+ * — and two numbers either side of it explain none of it. On a monster, which Fúria pays
+ * is decided by the *target's* Size, so the reader watches the figure swing on a stat that
+ * appears nowhere else in the chain (Solar and Lunar read SOR and DES, never FOR; only
+ * Estelar adds FOR); on a player it is the strongest one switched on. The rows say which
+ * one applied and out of what, and the link points at that skill's bROWiki page.
  *
  * The Fúria formula itself is a reading of the client description, not a measurement —
  * see StarEmperor.wrath.spec.ts. This file only holds the explanation to the arithmetic
@@ -86,6 +86,37 @@ describe('The class ATQ adjustment explains itself', () => {
     expect(withAll('s').some((l: string) => l.includes('FOR'))).toBe(false);
   });
 
+  it('says why Estelar is the one used against a player, where Size chooses nothing', () => {
+    const all = ['Wrath of Sun', 'Wrath of Moon', 'Wrath of'];
+    const player = { size: 'm', data: { hp: 300_000 }, isPlayerTarget: true };
+    const c = star(5, ...all);
+    const calc = c.getFinalAtkCalc(ATK, info(player));
+
+    expect(calc.rows[2]).toEqual({ label: 'Fúria Estelar: (nível 235 + SOR 133 + DES 134 + FOR 143) ÷ 3', display: '+215%' });
+    expect(lastRow(calc).display).toBe('81.821'); // 25.975 × 3,15
+    expect(floor(c.modifyFinalAtk(ATK, info(player)))).toBe(81_821);
+    expect(calc.note).toContain('Um jogador pode receber qualquer alinhamento');
+    expect(calc.note).toContain('entra a mais forte das que estão marcadas');
+    expect(calc.note).toContain('aqui é a Fúria Estelar');
+    expect(calc.note).not.toContain('Tamanho');
+    expect(calc.link.label).toBe('Fúria Estelar no bROWiki');
+    // Against a monster of the same Size the note still blames the Size, and Lunar pays.
+    expect(star(5, ...all).getFinalAtkCalc(ATK, info(target('m'))).note).toContain('pelo Tamanho dele');
+  });
+
+  it('names Solar when it ties with Lunar against a player', () => {
+    const player = { size: 'm', data: { hp: 300_000 }, isPlayerTarget: true };
+    const calc = star(5, 'Wrath of Sun', 'Wrath of Moon').getFinalAtkCalc(ATK, info(player));
+
+    expect(calc.rows[2].display).toBe('+167%');
+    expect(calc.link.label).toBe('Fúria Solar no bROWiki');
+  });
+
+  it('floors the ATQ before the Fúria even with no Kihop', () => {
+    // 1.000 × 2,67; the fraction would have made it 2.672.
+    expect(floor(star(0, 'Wrath of Moon').modifyFinalAtk(1000.9, info(target('m'))))).toBe(2670);
+  });
+
   it('drops the Fúria half when no alignment reaches the target', () => {
     const calc = star(5, 'Wrath of').getFinalAtkCalc(ATK, info(target('m')));
 
@@ -136,5 +167,14 @@ describe('The class ATQ adjustment under the December 2022 rebalance', () => {
     expect(calc.rows[2].display).toBe('+75%');
     expect(lastRow(calc).display).toBe('49.143');
     expect(floor(c.modifyFinalAtk(ATK, i))).toBe(49_143);
+  });
+
+  it('still names Estelar against a player when the ceiling levels all three', () => {
+    const i = info({ size: 'm', data: { hp: 300_000 }, isPlayerTarget: true });
+    (i.model as any).skillFormulaVersion = 'rebalance-2026-02';
+    const calc = star(5, 'Wrath of Sun', 'Wrath of Moon', 'Wrath of').getFinalAtkCalc(ATK, i);
+
+    expect(rowLabels(calc)[3]).toBe('× Fúria Estelar');
+    expect(calc.rows[2].display).toBe('+75%');
   });
 });

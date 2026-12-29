@@ -1,8 +1,7 @@
-import { DamageFormulaCalc, DamageFormulaCalcRow } from '../models/damage-summary.model';
+import { DamageFormulaCalc } from '../models/damage-summary.model';
 import { InfoForClass } from '../models/info-for-class.model';
-import { SkillFormulaVersion } from '../skills/skill-formula-version';
 import { floor, formatCalcNumber } from '../utils';
-import { Taekwondo } from './Taekwondo';
+import { KIHOP, Taekwondo } from './Taekwondo';
 import { ActiveSkillModel, AtkSkillModel, PassiveSkillModel } from './_character-base.abstract';
 import { ClassName } from './_class-name';
 
@@ -141,8 +140,9 @@ export class StarGladiator extends Taekwondo {
     //
     // The three Wrath skills: each one only applies to the target size that Oposição
     // (434) marks with that alignment — Sun/Small, Moon/Medium, Star/Large — so leaving
-    // all three switched on is harmless, as at most one applies to any given monster.
-    // The gate lives in resolveWrath, which is what knows the target.
+    // all three switched on is harmless: at most one applies to any given monster, and a
+    // player takes the one that pays most. Both rules live in resolveWrath, which is what
+    // knows the target.
     {
       label: 'Wrath of Sun',
       name: 'Wrath of Sun',
@@ -172,19 +172,7 @@ export class StarGladiator extends Taekwondo {
     },
   ];
   protected readonly passiveSkillListHi: PassiveSkillModel[] = [
-    {
-      label: 'Power',
-      name: 'Power',
-      inputType: 'dropdown',
-      dropdown: [
-        { label: '-', value: 0, isUse: false },
-        { label: 'Nv 1', value: 1, isUse: true },
-        { label: 'Nv 2', value: 2, isUse: true },
-        { label: 'Nv 3', value: 3, isUse: true },
-        { label: 'Nv 4', value: 4, isUse: true },
-        { label: 'Nv 5', value: 5, isUse: true },
-      ],
-    },
+    KIHOP,
     {
       label: 'Knowledge of Sun',
       name: 'Knowledge of Sun, Moon and Star',
@@ -230,7 +218,12 @@ export class StarGladiator extends Taekwondo {
    *
    * So a Medium-sized boss is a Moon target and Fúria Lunar is what applies to it, not
    * Fúria Estelar. Against players there is no gate at all — the description says other
-   * characters can be aligned "with no size or HP restriction".
+   * characters can be aligned "with no size or HP restriction". There the alignment is the
+   * attacker's own choice, by the level of Oposição they use, and it marks the target's
+   * class; the calculator does not know which one it was, so of the Fúrias switched on the
+   * one that pays most is used. Someone who gave that class another alignment switches off
+   * the rest. (rAthena would let one class hold all three and then pay the first, Solar; no
+   * official source says whether that state exists.)
    *
    * STR enters only the Star one. The descriptions are explicit and differ: Sun and Moon
    * read "based on your LUK, DEX and base level"; Star reads "based on STR, LUK, DEX and
@@ -255,9 +248,10 @@ export class StarGladiator extends Taekwondo {
     { skill: 'Wrath of' as const, size: 'l', minHp: 20000, withStr: true, name: 'Fúria Estelar', wiki: 'https://browiki.org/wiki/F%C3%BAria_Estelar' },
   ];
 
-  /** The one Wrath that reaches this target, with the bonus it pays. At most one can:
-   *  the alignment follows the target's Size, so ticking all three still leaves a single
-   *  match. Null when none applies. */
+  /** The one Wrath that pays on this target, with the bonus it gives. A monster's Size
+   *  settles it: ticking all three still leaves a single match. A player has no gate, so
+   *  every ticked one matches and the strongest is taken — Estelar whenever it is on, as
+   *  it is the same sum plus FOR. Null when none applies. */
   private resolveWrath(info: InfoForClass) {
     const { model, status, monster } = info;
     const { level } = model;
@@ -265,92 +259,65 @@ export class StarGladiator extends Taekwondo {
     // Any alignment is allowed on a player, so no size/HP gate.
     const isPlayerTarget = !!monster?.isPlayerTarget;
 
-    for (const wrath of StarGladiator.WRATH_BY_ALIGNMENT) {
-      const { skill, size, minHp, withStr } = wrath;
-      if (!this.isSkillActive(skill)) continue;
-      if (!isPlayerTarget && (monster?.size !== size || (monster?.data?.hp ?? 0) < minHp)) continue;
+    const reaching = StarGladiator.WRATH_BY_ALIGNMENT
+      .filter(({ skill, size, minHp }) =>
+        this.isSkillActive(skill) && (isPlayerTarget || (monster?.size === size && (monster?.data?.hp ?? 0) >= minHp)))
+      .map((wrath) => {
+        const str = wrath.withStr ? totalStr : 0;
+        const uncapped = Math.floor((level + totalLuk + totalDex + str) / 3);
+        const cap = model.skillFormulaVersion === 'rebalance-2026-02' ? this.activeSkillLv(wrath.skill) * 25 : Infinity;
 
-      const str = withStr ? totalStr : 0;
-      const uncapped = Math.floor((level + totalLuk + totalDex + str) / 3);
-      const cap = model.skillFormulaVersion === 'rebalance-2026-02' ? this.activeSkillLv(skill) * 25 : Infinity;
+        return { wrath, bonus: Math.min(uncapped, cap), uncapped, level, totalLuk, totalDex, str, isPlayerTarget };
+      });
 
-      return { wrath, bonus: Math.min(uncapped, cap), uncapped, level, totalLuk, totalDex, str };
-    }
-
-    return null;
+    // `uncapped` breaks the tie the ceiling makes, so the graph still names Estelar there.
+    return reaching.sort((a, b) => b.bonus - a.bonus || b.uncapped - a.uncapped)[0] ?? null;
   }
 
   getWrathAtkBonus(info: InfoForClass): number {
     return this.resolveWrath(info)?.bonus ?? 0;
   }
 
-  /**
-   * Kihop's ATK %, by level: 25/40/55/70/85 on LATAM's client and 20/40/60/80/100 after the
-   * 21/12/2022 kRO rebalance. The announcement prints only Lv5; the rest of the column is
-   * the kROM client's (https://www.divine-pride.net/database/skill/424).
-   */
-  private static kihopPercent(powerLv: number, version?: SkillFormulaVersion): number {
-    return version === 'rebalance-2026-02' ? powerLv * 20 : powerLv * 15 + 10;
-  }
+  /** Kihop first, then the Fúria. The incoming ATK is floored even without Kihop: this
+   *  line has always done it, and no recording measures that case (they all have Kihop). */
+  override modifyFinalAtk(currentAtk: number, params: InfoForClass) {
+    const wrathMultiplier = (100 + this.getWrathAtkBonus(params)) / 100;
 
-  override modifyFinalAtk(currentAtk: number, _params: InfoForClass) {
-    // LEARNED level: Kihop is passive (see passiveSkillListHi).
-    const powerLv = this.learnLv('Power');
-    const wratBonus = (100 + this.getWrathAtkBonus(_params)) / 100;
-
-    // ATK is an integer in game before the percentage stages: Kihop multiplies the
-    // already-floored ATK, not the fraction P.ATK leaves behind (calcTotalAtk deliberately
-    // does not round that step). Without this floor the weaponless recording comes out at
-    // 4,194 instead of 4,193 — see SkyEmperor.replay.spec.ts.
-    let totalAtk = floor(currentAtk);
-    if (powerLv >= 1) totalAtk = totalAtk + floor(totalAtk * StarGladiator.kihopPercent(powerLv, _params.model.skillFormulaVersion) * 0.01);
-    totalAtk = totalAtk * wratBonus;
-
-    return totalAtk;
+    return super.modifyFinalAtk(floor(currentAtk), params) * wrathMultiplier;
   }
 
   /**
    * Spells out the two multipliers modifyFinalAtk just applied, in its own order.
    *
    * The step is worth explaining here and nowhere else in the graph: it is the only place
-   * a Fúria pays, and which of the three pays is decided by the *target's* Size rather
-   * than by anything on the character sheet — so a reader comparing two builds can watch
-   * the number swing on a stat that appears nowhere else in the chain (Fúria Solar and
-   * Lunar read SOR and DES but not FOR; only Estelar adds FOR). The link points at the
-   * page for whichever one actually applied.
+   * a Fúria pays, and on a monster which of the three pays is decided by the *target's*
+   * Size rather than by anything on the character sheet — so a reader comparing two builds
+   * can watch the number swing on a stat that appears nowhere else in the chain (Fúria
+   * Solar and Lunar read SOR and DES but not FOR; only Estelar adds FOR). On a player it is
+   * the strongest of the ones switched on. The note says which rule chose, and the link
+   * points at the page for whichever one actually applied.
    */
   override getFinalAtkCalc(currentAtk: number, params: InfoForClass): DamageFormulaCalc | undefined {
-    const powerLv = this.learnLv('Power');
     const resolved = this.resolveWrath(params);
-    if (powerLv < 1 && !resolved) return undefined;
+    if (!resolved) return super.getFinalAtkCalc(currentAtk, params);
 
     const fmt = formatCalcNumber;
-    const rows: DamageFormulaCalcRow[] = [{ label: 'ATQ arredondado p/ baixo', display: fmt(floor(currentAtk)) }];
-
-    let totalAtk = floor(currentAtk);
-    if (powerLv >= 1) {
-      const percent = StarGladiator.kihopPercent(powerLv, params.model.skillFormulaVersion);
-      totalAtk = totalAtk + floor(totalAtk * percent * 0.01);
-      rows.push({ label: `Kihop Nv ${powerLv} (+${percent}%)`, display: fmt(totalAtk) });
-    }
-
-    if (resolved) {
-      const { wrath, bonus, uncapped, level, totalLuk, totalDex, str } = resolved;
-      const terms = `nível ${level} + SOR ${totalLuk} + DES ${totalDex}${wrath.withStr ? ` + FOR ${str}` : ''}`;
-      const ceiling = bonus < uncapped ? ` = ${fmt(uncapped)}%, limitado a ${fmt(bonus)}%` : '';
-      rows.push({ label: `${wrath.name}: (${terms}) ÷ 3${ceiling}`, display: `+${fmt(bonus)}%` });
-      totalAtk = totalAtk * ((100 + bonus) / 100);
-      rows.push({ label: `× ${wrath.name}`, display: fmt(totalAtk) });
-    }
-
-    rows.push({ label: 'ATQ (ajuste de classe)', display: fmt(floor(totalAtk)), emphasis: true });
+    const { wrath, bonus, uncapped, level, totalLuk, totalDex, str, isPlayerTarget } = resolved;
+    const terms = `nível ${level} + SOR ${totalLuk} + DES ${totalDex}${wrath.withStr ? ` + FOR ${str}` : ''}`;
+    const ceiling = bonus < uncapped ? ` = ${fmt(uncapped)}%, limitado a ${fmt(bonus)}%` : '';
+    const totalAtk = this.modifyFinalAtk(currentAtk, params);
 
     return {
-      rows,
-      note: resolved
-        ? `Só uma das três Fúrias vale contra o mesmo alvo: a Oposição alinha o alvo pelo Tamanho dele, e é esse alinhamento que escolhe qual delas entra. Neste alvo é a ${resolved.wrath.name}.`
-        : undefined,
-      link: resolved ? { label: `${resolved.wrath.name} no bROWiki`, url: resolved.wrath.wiki } : undefined,
+      rows: [
+        ...this.kihopCalcRows(currentAtk, params),
+        { label: `${wrath.name}: (${terms}) ÷ 3${ceiling}`, display: `+${fmt(bonus)}%` },
+        { label: `× ${wrath.name}`, display: fmt(totalAtk) },
+        { label: 'ATQ (ajuste de classe)', display: fmt(floor(totalAtk)), emphasis: true },
+      ],
+      note: isPlayerTarget
+        ? `Só uma das três Fúrias vale contra o mesmo alvo. Um jogador pode receber qualquer alinhamento da Oposição, então entra a mais forte das que estão marcadas: aqui é a ${wrath.name}.`
+        : `Só uma das três Fúrias vale contra o mesmo alvo: a Oposição alinha o alvo pelo Tamanho dele, e é esse alinhamento que escolhe qual delas entra. Neste alvo é a ${wrath.name}.`,
+      link: { label: `${wrath.name} no bROWiki`, url: wrath.wiki },
     };
   }
 }

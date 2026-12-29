@@ -100,6 +100,47 @@ describe('facade derivation', () => {
     expect((rb.model as any).selectedAtkSkill).toBe(defaultAtkSkill(rb.char.atkSkills));
   });
 
+  /**
+   * Old share links and raw presets carry the levels by position too. Kihop on the Taekwon
+   * (4046) and Kaahi on the Espiritualista (4049) share an index and the lists fit each other.
+   */
+  describe('asking for a saved build on another class', () => {
+    const passives = (input: BuildInput) => {
+      const { model, char } = resolveBuild(input, dataset);
+      const levels = char.passiveSkills.map(({ name }, i) => [name, (model as any).passiveSkills[i]] as const);
+      return Object.fromEntries(levels.filter(([, level]) => level > 0));
+    };
+    const TAEKWON = { class: 4046, level: 99, jobLevel: 50, activeSkills: [0], passiveSkills: [10, 0, 0, 5] };
+    const LINKER = { class: 4049, level: 99, jobLevel: 50, activeSkills: [0, 0], passiveSkills: [10, 0, 0, 7] };
+
+    it.each([
+      ['arrays alone', {}],
+      ['arrays and maps', { passiveSkillMap: { Run: 10, Power: 5 } }],
+    ])('carries Kihop over by name and ticks nothing else — %s', (_what, maps) => {
+      expect(passives({ preset: { ...TAEKWON, ...maps } })).toEqual({ Run: 10, Power: 5 });
+      expect(passives({ preset: { ...TAEKWON, ...maps }, class: 4049 })).toEqual({ Run: 10, Power: 5 });
+    });
+
+    it('does not pay the Kaahi as Kihop on the way back', () => {
+      expect(passives({ preset: LINKER })).toEqual({ Run: 10, Kaahi: 7 });
+      expect(passives({ preset: LINKER, class: 4046 })).toEqual({ Run: 10 });
+    });
+
+    it('still lets the request set a level on the new class, and keeps the buffs', () => {
+      const input: BuildInput = { preset: { ...TAEKWON, skillBuffMap: { Infection: 5 } }, class: 4049, skills: { passive: { Kaahi: 3 } } };
+
+      expect(passives(input)).toEqual({ Run: 10, Kaahi: 3, Power: 5 });
+      expect((resolveBuild(input, dataset).model as any).skillBuffMap.Infection).toBe(5);
+    });
+
+    it('drops the positions of a class it cannot read, and leaves the preset it was given alone', () => {
+      expect(passives({ preset: { ...TAEKWON, class: 999999 }, class: 4049 })).toEqual({});
+      const preset = structuredClone(TAEKWON);
+      resolveBuild({ preset, class: 4049 }, dataset);
+      expect(preset).toEqual(TAEKWON);
+    });
+  });
+
   it('rejects a class that is not released on LATAM', () => {
     expect(() => resolveBuild({ class: 999999 }, dataset)).toThrow(/não existe|não está disponível/);
   });

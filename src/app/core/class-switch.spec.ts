@@ -207,6 +207,16 @@ describe('applyClassSwitch', () => {
     expect(model.pow).toBe(60);
   });
 
+  /** The maps carry the levels by name; the arrays carry them by the *old* class's order. */
+  it('leaves the positional skill arrays behind and the name-keyed maps in place', () => {
+    const model = buildWith({ activeSkills: [1], passiveSkills: [0, 0, 0, 5], passiveSkillMap: { Power: 5 }, activeSkillMap: { 'Seven Wind': 1 } } as Partial<MainModel>);
+
+    const switched = applyClassSwitch(model, [], new ArchMage());
+
+    expect(switched).toMatchObject({ activeSkills: [], passiveSkills: [], passiveSkillMap: { Power: 5 }, activeSkillMap: { 'Seven Wind': 1 } });
+    expect(model.passiveSkills).toEqual([0, 0, 0, 5]);
+  });
+
   it('restores the pet loyalty default when a pet slot is cleared', () => {
     const model = buildWith({ pet: 800, petLoyalty: PetLoyalty.Baixa });
 

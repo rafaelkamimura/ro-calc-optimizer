@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Calculator } from 'src/app/core/calculator';
 import { CalculatorController } from 'src/app/core/calculator-controller';
+import { PlayerTargetProfile } from 'src/app/core/pvp';
 import { INERT_MONSTER } from 'src/app/core/__tests__/make-calculator';
 import { SkillFormulaVersion } from 'src/app/skills/skill-formula-version';
 import { createMainModel, floor } from 'src/app/utils';
@@ -24,7 +25,7 @@ const LEVEL = 99;
 /** Base stats plus nothing else: no gear, no buffs. */
 const STATS = { str: 90, dex: 60, luk: 30 };
 
-type Learned = { kihop?: number; wraths?: string[]; version?: SkillFormulaVersion; size?: 's' | 'm' | 'l'; skill?: string };
+type Learned = { kihop?: number; wraths?: string[]; version?: SkillFormulaVersion; size?: 's' | 'm' | 'l'; skill?: string; player?: boolean };
 
 const target = (size: 's' | 'm' | 'l') => ({
   ...INERT_MONSTER,
@@ -34,7 +35,13 @@ const target = (size: 's' | 'm' | 'l') => ({
   },
 });
 
-function solve({ kihop = 0, wraths = [], version, size = 'm', skill = 'Solar Heat==3' }: Learned = {}) {
+/** Another player with no defenses of any kind. */
+const PLAYER: PlayerTargetProfile = {
+  name: 'Alvo', level: 1, hp: 300_000, def: 0, softDef: 0, mdef: 0, softMdef: 0, res: 0, mres: 0, flee: 0,
+  str: 1, agi: 1, dex: 1, vit: 1, int: 1, luk: 1, isDoram: false, defenderBonus: {},
+};
+
+function solve({ kihop = 0, wraths = [], version, size = 'm', skill = 'Solar Heat==3', player = false }: Learned = {}) {
   const cls = new StarGladiator();
   const { equipAtks, masteryAtks, activeSkillNames, learnedSkillMap } = cls
     .setLearnSkills({
@@ -54,6 +61,7 @@ function solve({ kihop = 0, wraths = [], version, size = 'm', skill = 'Solar Hea
   calc.loadItemFromModel(model);
   new CalculatorController().runChain(calc, {
     monster, equipAtks, masteryAtks, buffEquips: {}, buffMasterys: {},
+    ...(player ? { playerTarget: PLAYER, pvpMode: 'pvp' } : {}),
     consumeData: [], aspdPotion: 0, extraOptionScripts: [], activeSkillNames, learnedSkillMap,
     selectedAtkSkill: skill, selectedChances: [], usedHpL: false,
   } as any);
@@ -125,6 +133,21 @@ describe('Mestre Taekwon — the three Fúrias', () => {
     expect(at('rebalance-2026-02', ALL)).toBe(floor(at('rebalance-2026-02', []) * 1.75));
     expect(at('current', ALL)).toBeGreaterThan(at('current', []) * 1.75);
     expect(at('pre-rebalance', ALL)).toBe(at('current', ALL));
+  });
+
+  it('uses Estelar against a player when all three are on, on every hit', () => {
+    const against = (...wraths: string[]) => {
+      const { skill, basic, crit } = solve({ player: true, wraths });
+      return [skill, basic, crit];
+    };
+    const [none, solar, estelar] = [against(), against('Wrath of Sun'), against('Wrath of')];
+
+    for (const hit of [0, 1, 2]) {
+      expect(solar[hit]).toBeGreaterThan(none[hit]);
+      expect(estelar[hit]).toBeGreaterThan(solar[hit]);
+    }
+    expect(against(...ALL)).toEqual(estelar);
+    expect(against('Wrath of Sun', 'Wrath of Moon')).toEqual(solar);
   });
 
   it('multiplies on top of Kihop', () => {

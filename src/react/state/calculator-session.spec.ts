@@ -151,6 +151,28 @@ describe('plain calculator session', () => {
     expect(session.mainStatusList.at(-1).value).toBe(99);
     session.dispose();
   });
+  // A level the new class has no name for must not land on whatever sits at the same index.
+  it.each([
+    // The Taekwon's Kihop and the Espiritualista's Kaahi share an index.
+    [4046, 4049, { Power: 5, Run: 10 }, { Power: 5, Run: 10 }],
+    [4049, 4046, { Kaahi: 7, Power: 5 }, { Power: 5 }],
+    // Eight passives each before Kihop: Bênção Lunar used to turn into Maestria com Talismãs.
+    [33, 4303, { Power: 5, 'Blessing of Moon': 5 }, { Power: 5 }],
+  ])('keeps only the passives both classes share when class %i becomes %i', async (from, to, learned, kept) => {
+    const { session, storage } = makeSession();
+    storage.setItem('ro-set', JSON.stringify({ class: from, level: 99, jobLevel: 50, str: 90, passiveSkillMap: learned }));
+    session.start();
+    await vi.advanceTimersByTimeAsync(1500);
+    const on = () => Object.fromEntries(session.passiveSkills.map((s, i) => [s.name, session.model.passiveSkills[i]]).filter(([, level]) => level));
+    expect(on()).toEqual(learned);
+
+    session.model.class = to;
+    session.onClassChange();
+    session.confirmClassSwitch(true);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(on()).toEqual(kept);
+    session.dispose();
+  });
   it.each([
     [315757, 20773], [315758, 21386], [315759, 20801], [315760, 20612],
   ])('keeps %i target bonuses visible and marks them inactive outside their target list', async (enchant, target) => {
