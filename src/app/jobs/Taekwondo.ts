@@ -219,7 +219,7 @@ export class Taekwondo extends CharacterBase {
    *
    * It enters as mastery ATK because that is where the value lands in the real chain:
    * added after P.ATK and before Kihop (which multiplies the whole ATK, in
-   * StarEmperor.modifyFinalAtk). Measured across two recordings of the same Sky Emperor —
+   * StarGladiator.modifyFinalAtk). Measured across two recordings of the same Sky Emperor —
    * see SkyEmperor.replay.spec.ts:
    *   weaponless  ⌊(2167 + 100) × 1.85⌋ = 4193 ✓ (the ATK the packets demand)
    *   with weapon the +100 disappears, and the 4480..4555 range covers the 52 observed

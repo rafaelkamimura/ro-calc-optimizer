@@ -55,7 +55,7 @@ import { SkyEmperor } from './SkyEmperor';
  *
  * The second recording, with a weapon, is what separates the two: there Corrida's +100
  * disappears and Kihop alone explains the numbers (see SkyEmperor.replay-arma.spec.ts).
- * Kihop was already in the engine (StarEmperor.modifyFinalAtk, `powerLv × 15 + 10` = 85
+ * Kihop was already in the engine (StarGladiator.modifyFinalAtk, `powerLv × 15 + 10` = 85
  * at Lv5); Corrida was the missing one, and went in as mastery ATK in
  * Taekwondo.getMasteryAtk.
  */

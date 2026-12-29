@@ -36,7 +36,7 @@ import { SkyEmperor } from './SkyEmperor';
  *    were filled in from the same text, unmeasured here (the dummy is Small).
  *  - **Fúria Solar does not fire on a Small target the character never designated.**
  *    With the Wrath switched on the engine would print 61.764 — 2,6× the packet. The
- *    Moon icons and the size gate in StarEmperor.resolveWrath agree: only a target
+ *    Moon icons and the size gate in StarGladiator.resolveWrath agree: only a target
  *    aligned by Oposição pays, and this one is not.
  *
  * The 2-unit residual (23.439 simulated) is floor order inside the critical chain and
